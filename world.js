@@ -17,7 +17,7 @@ const SIGNS = [['NT$', 'TWD'], ['HK$', 'HKD'], ['US$', 'USD'], ['CA$', 'CAD'], [
 export function readMoney(raw) {
   let t = String(raw), cur = 'USD', part = 1; const seen = new Set(), take = (re, c, p = 1) => { t = t.replace(re, () => { seen.add(c + p); cur = c; part = p; return ''; }); };
   take(/GBp|\bGBX\b|(?<=\d)\s*p\b/g, 'GBP', 0.01);
-  for (const [s, c] of SIGNS) if (t.includes(s)) take(new RegExp(s.replace('$', '\\$'), 'g'), c);
+  for (const [s, c] of SIGNS) if (t.includes(s)) take(new RegExp(s.replace(/\$/g, '\\$&'), 'g'), c);
   for (const c of ['USD', ...Object.keys(fx?.usd || {})]) take(new RegExp(`(?<![a-z])${c}(?![a-z])`, 'gi'), c);
   if (seen.size > 1 || (seen.size && t.includes('$')) || !canConvert(cur)) return null;
   return { text: t.trim(), cur, rate: cur === 'USD' ? 1 : fx.usd[cur] * part, note: cur === 'USD' ? '' : `Typed as ${String(raw).trim().replace(/^=/, '')}, turned into dollars at ${rateLine(cur)}.` };

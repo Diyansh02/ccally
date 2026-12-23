@@ -1,8 +1,8 @@
 // Peer ideas from SEC data: competitors a company names in its own 10-K, then companies in the same industry closest in sales. Pure functions, no network.
 import zlib from 'node:zlib';
+import { decode } from './statements.mjs';
 
-const decode = s => s.replace(/&#x([\da-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16))).replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)).replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&[a-z]+;/gi, ' ');
-export const htmlText = h => decode(h.replace(/<ix:header[\s\S]*?<\/ix:header>/gi, '').replace(/<(script|style)[\s\S]*?<\/\1>/gi, '').replace(/<\/(p|div|tr|li|h\d|table)>|<br[^>]*>/gi, '\n').replace(/<\/td>/gi, ' ').replace(/<[^>]+>/g, '')).replace(/[ \t\u00a0]+/g, ' ')
+export const htmlText = h => decode(h.replace(/<ix:header[\s\S]*?<\/ix:header>/gi, '').replace(/<(script|style)[\s\S]*?<\/\1\s*>/gi, '').replace(/<\/(p|div|tr|li|h\d|table)>|<br[^>]*>/gi, '\n').replace(/<\/td>/gi, ' ').replace(/<[^>]+>/g, '')).replace(/[ \t\u00a0]+/g, ' ')
   .replace(/\n\s*(\d{1,3}|table of contents)\s*(?=\n)/gi, '\n').replace(/\s*\n\s*/g, '\n'); // page numbers can cut a sentence in two
 
 const LEGAL = /[,.]?\s+(incorporated|inc|corporation|corp|company|co|limited|ltd|llc|plc|lp|nv|n\.v|sa|s\.a|ag|se|ab|asa|holdings?|group|holding|the|class [a-c]|adr)\.?$/i, EXTRA = /\s+(technologies|technology|labs|laboratories|systems|international|semiconductor|semiconductors|software|networks|entertainment|industries|enterprises|brands|platforms|stores|motors?|pharmaceuticals|therapeutics)$/i;

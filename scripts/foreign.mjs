@@ -5,7 +5,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const day = s => Date.parse(s + 'T00:00:00Z') / 864e5, M = 1e6;
-const decode = s => s.replace(/&#x([\da-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16))).replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)).replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&[a-z]+;/gi, ' ');
+// All in one pass, so that text such as &amp;lt; is not decoded twice. A code that is no real character becomes a space.
+const char = n => n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : ' ', NAMED = { __proto__: null, amp: '&', lt: '<', gt: '>' };
+const decode = s => s.replace(/&(?:#x([\da-f]+)|#(\d+)|([a-z]+));/gi, (_, hex, num, name) => name ? NAMED[name] || ' ' : char(hex ? parseInt(hex, 16) : Number(num)));
 const bare = s => decode(s.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
 
 // a company's name without the "Ltd" and "S.A." parts, to see whether two lists mean the same one

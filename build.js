@@ -1,5 +1,5 @@
 // Build a CCA: the comps table, opened one sheet at a time, with a picture that moves as you type.
-import { INPUTS, MULTS, LABEL, NM, UNDER, has, solveTable, implied, show, sampleTable, parseNum } from './cca.js';
+import { INPUTS, MULTS, LABEL, NM, UNDER, has, solveTable, implied, show, sampleTable, parseNum, MAX_ROWS } from './cca.js';
 import { esc, big, draw } from './viz.js';
 import { lookup } from './lookup.js';
 import { prices, session, isFresh, nyTime } from './prices.js';

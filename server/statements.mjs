@@ -1,5 +1,7 @@
 // Reads one printed statement of a filing (the R pages SEC makes for every report): which lines it has, and the amounts in its newest columns.
-const decode = s => s.replace(/&#x([\da-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16))).replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)).replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&[a-z]+;/gi, ' ');
+// All in one pass, so that text such as &amp;lt; is not decoded twice. A code that is no real character becomes a space.
+const char = n => n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : ' ', NAMED = { __proto__: null, amp: '&' };
+export const decode = s => s.replace(/&(?:#x([\da-f]+)|#(\d+)|([a-z]+));/gi, (_, hex, num, name) => name ? NAMED[name] || ' ' : char(hex ? parseInt(hex, 16) : Number(num)));
 const bare = s => decode(s.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
 const date = s => { const t = Date.parse(s.replace('.', '') + ' UTC'); return isNaN(t) ? '' : new Date(t).toISOString().slice(0, 10); };
 

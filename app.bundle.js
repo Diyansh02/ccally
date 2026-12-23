@@ -1296,7 +1296,7 @@ const SIGNS = [['NT$', 'TWD'], ['HK$', 'HKD'], ['US$', 'USD'], ['CA$', 'CAD'], [
 function readMoney(raw) {
   let t = String(raw), cur = 'USD', part = 1; const seen = new Set(), take = (re, c, p = 1) => { t = t.replace(re, () => { seen.add(c + p); cur = c; part = p; return ''; }); };
   take(/GBp|\bGBX\b|(?<=\d)\s*p\b/g, 'GBP', 0.01);
-  for (const [s, c] of SIGNS) if (t.includes(s)) take(new RegExp(s.replace('$', '\\$'), 'g'), c);
+  for (const [s, c] of SIGNS) if (t.includes(s)) take(new RegExp(s.replace(/\$/g, '\\$&'), 'g'), c);
   for (const c of ['USD', ...Object.keys(fx?.usd || {})]) take(new RegExp(`(?<![a-z])${c}(?![a-z])`, 'gi'), c);
   if (seen.size > 1 || (seen.size && t.includes('$')) || !canConvert(cur)) return null;
   return { text: t.trim(), cur, rate: cur === 'USD' ? 1 : fx.usd[cur] * part, note: cur === 'USD' ? '' : `Typed as ${String(raw).trim().replace(/^=/, '')}, turned into dollars at ${rateLine(cur)}.` };
@@ -1589,9 +1589,11 @@ function fromFacts(facts, today = new Date().toISOString().slice(0, 10), pages =
 return { filingUrl, reader, latest, fromFacts };
 })();
 
-const { statementPages, readStatement } = (() => {
+const { decode, statementPages, readStatement } = (() => {
 // Reads one printed statement of a filing (the R pages SEC makes for every report): which lines it has, and the amounts in its newest columns.
-const decode = s => s.replace(/&#x([\da-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16))).replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)).replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&[a-z]+;/gi, ' ');
+// All in one pass, so that text such as &amp;lt; is not decoded twice. A code that is no real character becomes a space.
+const char = n => n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : ' ', NAMED = { __proto__: null, amp: '&' };
+const decode = s => s.replace(/&(?:#x([\da-f]+)|#(\d+)|([a-z]+));/gi, (_, hex, num, name) => name ? NAMED[name] || ' ' : char(hex ? parseInt(hex, 16) : Number(num)));
 const bare = s => decode(s.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
 const date = s => { const t = Date.parse(s.replace('.', '') + ' UTC'); return isNaN(t) ? '' : new Date(t).toISOString().slice(0, 10); };
 function statementPages(xml) {
@@ -1607,7 +1609,7 @@ function readStatement(html) {
   return { months, ends: dates.slice(from, from + n), rows };
 }
 
-return { statementPages, readStatement };
+return { decode, statementPages, readStatement };
 })();
 
 const { search, sameField, lookup } = (() => {
