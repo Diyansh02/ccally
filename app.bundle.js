@@ -615,6 +615,28 @@ function createScene(canvas, { learnColor, onOpen, onHover }) {
 return { createScene };
 })();
 
+const { quoteLine } = (() => {
+// One quote at the bottom of the folders page. Each visit shows the next one, and it stays put while the page is open.
+const QUOTES = [
+  ["To value a security, \"use the price of another security that's as similar to it as possible.\"", "— Emanuel Derman, My Life as a Quant"],
+  ["\"Multiples are not valuation. They are a shorthand for the valuation process.\"", "— Michael Mauboussin & Dan Callahan, The Math of Value and Growth (2020)"],
+  ["\"Much of what passes for valuation is pricing.\"", "— Aswath Damodaran, NYU Stern lecture notes"],
+  ["\"No two assets are exactly alike.\"", "— Aswath Damodaran, Damodaran on Valuation (2006)"],
+  ["\"But which companies are truly comparable?\"", "— McKinsey, The Right Role for Multiples in Valuation"],
+  ["\"Price is what you pay; value is what you get.\"", "— Warren Buffett, 2008 Shareholder Letter, crediting Ben Graham"],
+  ["Yardsticks like P/E have \"nothing to do with valuation except to the extent they provide clues\" to future cash flows.", "— Warren Buffett, 2000 Shareholder Letter"],
+];
+let turn;
+try { const n = Number(localStorage.getItem('ccally.v1.quote')) || 0; turn = Math.abs(Math.trunc(n)) % QUOTES.length; localStorage.setItem('ccally.v1.quote', String((turn + 1) % QUOTES.length)); }
+catch { turn = Math.floor(Math.random() * QUOTES.length); }
+function quoteLine() {
+  const box = document.createElement('figure'), said = document.createElement('blockquote'), from = document.createElement('figcaption');
+  box.className = 'quote'; [said.textContent, from.textContent] = QUOTES[turn]; box.append(said, from); return box;
+}
+
+return { quoteLine };
+})();
+
 const { nextFact } = (() => {
 // Short, true things Ally likes to share.
 const FACTS = [
@@ -1191,15 +1213,50 @@ const prices = {
 return { nyDay, nyTime, holidays, session, isFresh, prices };
 })();
 
+const { setRates, rateLine, canConvert, homeOf, readMoney, inDollars } = (() => {
+// Money from other countries. Companies outside the US report in their own currency, and people read prices in it, so this turns both into US dollars at one dated rate.
+// The rates are collected with the company figures (scripts/foreign.mjs). Same file in DCFella and CCAlly.
+let fx = null;
+const setRates = r => { fx = r?.usd ? r : null; };
+const rateLine = cur => fx?.usd[cur] ? `1 ${cur} = $${Number(fx.usd[cur].toPrecision(4))}, the ${fx.also?.[cur] ? 'Federal Reserve' : 'European Central Bank'}’s rate for ${fx.also?.[cur] || fx.on}` : '';
+const canConvert = cur => cur === 'USD' || !!fx?.usd[cur];
+
+// Tickers with an ending belong to a stock exchange outside the US, such as AIR.PA for Airbus in Paris.
+const HOMES = { PA: ['Paris', 'EUR'], AS: ['Amsterdam', 'EUR'], BR: ['Brussels', 'EUR'], LS: ['Lisbon', 'EUR'], MC: ['Madrid', 'EUR'], MI: ['Milan', 'EUR'], DE: ['Frankfurt', 'EUR'], VI: ['Vienna', 'EUR'], AT: ['Athens', 'EUR'], HE: ['Helsinki', 'EUR'], IR: ['Dublin', 'EUR'], L: ['London', 'GBP'], ST: ['Stockholm', 'SEK'], CO: ['Copenhagen', 'DKK'], OL: ['Oslo', 'NOK'], WA: ['Warsaw', 'PLN'], BD: ['Budapest', 'HUF'] };
+const homeOf = t => { const h = HOMES[/\.([A-Z]{1,2})$/.exec(t || '')?.[1]]; return h ? { city: h[0], cur: h[1] } : null; };
+
+const SIGNS = [['NT$', 'TWD'], ['HK$', 'HKD'], ['US$', 'USD'], ['CA$', 'CAD'], ['AU$', 'AUD'], ['NZ$', 'NZD'], ['MX$', 'MXN'], ['S$', 'SGD'], ['C$', 'CAD'], ['A$', 'AUD'], ['R$', 'BRL'], ['€', 'EUR'], ['£', 'GBP'], ['¥', 'JPY'], ['₹', 'INR'], ['₩', 'KRW'], ['₪', 'ILS'], ['฿', 'THB'], ['₱', 'PHP'], ['₺', 'TRY']];
+// "€341.5", "341.5 EUR", "HK$88", "4,210p" (London prices are in pence). Returns the same text without the currency, and what one unit is worth in dollars. null = two currencies, or one there is no rate for.
+function readMoney(raw) {
+  let t = String(raw), cur = 'USD', part = 1; const seen = new Set(), take = (re, c, p = 1) => { t = t.replace(re, () => { seen.add(c + p); cur = c; part = p; return ''; }); };
+  take(/GBp|\bGBX\b|(?<=\d)\s*p\b/g, 'GBP', 0.01);
+  for (const [s, c] of SIGNS) if (t.includes(s)) take(new RegExp(s.replace('$', '\\$'), 'g'), c);
+  for (const c of ['USD', ...Object.keys(fx?.usd || {})]) take(new RegExp(`(?<![a-z])${c}(?![a-z])`, 'gi'), c);
+  if (seen.size > 1 || (seen.size && t.includes('$')) || !canConvert(cur)) return null;
+  return { text: t.trim(), cur, rate: cur === 'USD' ? 1 : fx.usd[cur] * part, note: cur === 'USD' ? '' : `Typed as ${String(raw).trim().replace(/^=/, '')}, turned into dollars at ${rateLine(cur)}.` };
+}
+// Every money figure of one saved company, in dollars. One rate for everything, so growth and margins stay exactly as the company reported them.
+function inDollars(c) {
+  if (!c.cur || c.cur === 'USD') return c; const r = fx?.usd[c.cur]; if (!r) throw new Error(`I have no exchange rate for ${c.cur} right now.`);
+  const x = v => typeof v === 'number' ? v * r : v, all = o => o && Object.fromEntries(Object.entries(o).map(([k, v]) => [k, x(v)]));
+  if (c.ltm) return { ...c, ltm: all(c.ltm), debt: x(c.debt), cash: x(c.cash), int: x(c.int), h: c.h.map(all), rate: rateLine(c.cur) };
+  const say = `Reported in ${c.cur}, turned into dollars at ${rateLine(c.cur)}.`;
+  return { ...c, v: Object.fromEntries(Object.entries(c.v).map(([k, v]) => [k, k === 'shares' ? v : x(v)])), src: Object.fromEntries(Object.entries(c.src).map(([k, s]) => [k, k === 'shares' || c.v[k] == null ? { ...s, bridge: s.bridge?.map(([n, v]) => [n, x(v)]) } : { ...s, note: `${s.note ? s.note + ' ' : ''}${say}`, parts: s.parts?.map(p => ({ ...p, v: x(p.v) })), bridge: s.bridge?.map(([n, v]) => [n, x(v)]) }])) };
+}
+
+return { setRates, rateLine, canConvert, homeOf, readMoney, inDollars };
+})();
+
 const { canFind, closeFind, findNumber, askKey } = (() => {
 // "Where do I find this?": what a number means, which page shows it, what its line is called, and a box to type it in. Opened from the builder. Same file in DCFella and CCAlly.
 // The page labels were read off each site on 22 December 2026. They only link out: nothing is fetched from these sites.
 
 
 
+
 const dash = t => encodeURIComponent(t.replace(/\./g, '-')), dot = t => encodeURIComponent(t.replace(/-/g, '.'));
 const SITES = {
-  yahoo: ['Yahoo Finance', (t, p) => t ? `https://finance.yahoo.com/quote/${dash(t)}/${p}` : 'https://finance.yahoo.com/'],
+  yahoo: ['Yahoo Finance', (t, p) => t ? `https://finance.yahoo.com/quote/${homeOf(t) ? encodeURIComponent(t) : dash(t)}/${p}` : 'https://finance.yahoo.com/'],
   finviz: ['Finviz', t => t ? `https://finviz.com/quote.ashx?t=${dash(t)}` : 'https://finviz.com/'],
   tv: ['TradingView', (t, p) => t ? `https://www.tradingview.com/symbols/${dot(t)}/${p}` : 'https://www.tradingview.com/'],
   gov: ['US Treasury', () => 'https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve', 1],
@@ -1248,19 +1305,30 @@ function dialog(html, name) {
 }
 const out = (url, text, cls = '') => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" class="${cls}">${text}</a>`;
 
-// o: k which number, t ticker, name, label, was the number there now, parse(text) -> number or undefined, say(number) -> words, money: counted in $ or shares, millions, use(number, site), auto: offer prices by themselves, back: focus after
+// What to do when a site shows another currency, or counts another kind of share.
+const abroad = o => {
+  const h = homeOf(o.t); if (h && o.k === 'price') return `<p class="fd-fine">${h.cur === 'GBP' ? 'This company trades in London, where prices are in pence. Type a p after the number, such as 1,234p, and I’ll turn it into dollars.' : `This company trades in ${h.city}, in ${h.cur}. Type the currency after the price, such as 175.2 ${h.cur}, and I’ll turn it into dollars.`}</p>`;
+  const say = o.k === 'shares' && o.ratio && o.ratio !== 1 ? `One US share of this company stands for ${Number(o.ratio.toFixed(4))} ordinary shares, and these sites count ordinary ones. Divide by ${Number(o.ratio.toFixed(4))}: you can type the sum, such as =5,000M/${Number(o.ratio.toFixed(4))}.`
+    : o.k === 'price' && o.ratio && o.ratio !== 1 ? 'Use the US price, in dollars. The price on its home exchange is for a different kind of share.'
+    : !o.paid ? '' : o.cur && o.cur !== 'USD' && o.k !== 'price' ? `This company reports in ${o.cur}, and these sites usually show ${o.cur} too. Type the currency after the number, such as 900M ${o.cur}, and I’ll turn it into dollars.`
+    : 'Not in dollars? Type the currency too, such as 341.5 EUR, £42 or 4,210p. I’ll turn it into dollars.';
+  return say ? `<p class="fd-fine">${esc(say)}</p>` : '';
+};
+// o: cur the currency its reports use, when that isn't dollars; ratio how many ordinary shares one US share stands for; paid: an amount of money.
+// k which number, t ticker, name, label, was the number there now, parse(text) -> number or undefined, say(number) -> words, money: counted in $ or shares, millions, use(number, site), auto: offer prices by themselves, back: focus after
 function findNumber(o) {
-  const [means, all] = WHERE[o.k], T = o.t || ''; let at = Math.max(0, all.findIndex(x => x.site === liked));
+  const [means, every] = WHERE[o.k], home = homeOf(o.t), all = home ? every.filter(x => x.site !== 'finviz') : every, full = o.t || ''; // Finviz has US shares only
+  let at = Math.max(0, all.findIndex(x => x.site === liked));
   const q = s => box.querySelector(s);
   dialog(`<p class="fd-means">${esc(means)}</p>
     ${o.auto ? '<p class="fd-auto"><button type="button" class="btn quiet" id="fd-auto">Fill in prices for me</button><span>Free. Takes about a minute, once.</span></p>' : ''}
     ${all.length > 1 ? `<div class="fd-sites" role="group" aria-label="Where to look">${all.map((x, i) => `<button type="button" data-i="${i}">${SITES[x.site][0]}</button>`).join('')}</div>` : ''}<div id="fd-steps"></div>
-    <form id="fd-form"><label for="fd-in">${all.length ? 'Type or paste what it says' : 'Your number'}</label><div><input id="fd-in" autocomplete="off" spellcheck="false" inputmode="text" maxlength="60"><button class="btn" disabled>Use it</button></div><p id="fd-say" role="status"></p></form>`, `${esc(o.label)}${o.name ? ` <span>${esc(o.name)}</span>` : ''}`);
+    <form id="fd-form"><label for="fd-in">${all.length ? 'Type or paste what it says' : 'Your number'}</label><div><input id="fd-in" autocomplete="off" spellcheck="false" inputmode="text" maxlength="60"><button class="btn" disabled>Use it</button></div><p id="fd-say" role="status"></p>${abroad(o)}</form>`, `${esc(o.label)}${o.name ? ` <span>${esc(o.name)}</span>` : ''}`);
   const inp = q('#fd-in'), go = q('#fd-form .btn'), say = q('#fd-say');
   // A plain number copied from a page that counts in thousands gets its K here, so nobody has to know.
   const value = () => { const raw = inp.value.trim(); return raw ? o.parse(all[at]?.k && /^[\s$(\-−\u202a-\u202e]*[\d,]+[\s)\u202a-\u202e]*$/.test(raw) ? raw.replace(/([\d,]+)/, '$1K') : raw) : undefined; };
   const steps = () => {
-    const x = all[at]; if (!x) return; const [site, url, general] = SITES[x.site];
+    const x = all[at]; if (!x) return; const T = home && x.site !== 'yahoo' ? '' : full; const [site, url, general] = SITES[x.site];
     box.querySelectorAll('[data-i]').forEach((b, i) => b.setAttribute('aria-pressed', i === at));
     q('#fd-steps').innerHTML = `<ol><li>${out(url(T, x.page), `Open ${T && !general ? esc(T) + ' on ' : ''}${site}`, 'btn')}<span>${T || general ? `It opens in a new tab, on ${x.where}.` : `Search for ${esc(o.name || 'the company')} there, then go to ${x.where}.`}</span></li><li>Look for this line:<div class="fd-line"><b>${esc(x.line)}</b>${x.eg ? `<i>${esc(x.eg)}</i>` : '<i>the number</i>'}</div>${x.eg ? '<span>The number shown is Apple’s in December 2026, so you know what to expect.</span>' : ''}${x.note ? `<span>${x.eg ? ' ' : ''}${esc(x.note)}</span>` : ''}</li></ol>`; check();
   };
@@ -1269,7 +1337,7 @@ function findNumber(o) {
     say.className = off ? 'warn' : ''; say.textContent = !raw ? '' : v === undefined ? 'I can’t read that as this kind of number yet.' : `That’s ${o.say(v)}.${off ? ` It was ${o.say(o.was)}, so check you have the right line${o.money ? ' and the right letter: K, M, B or T' : ''}.` : ''}`;
   };
   box.querySelectorAll('[data-i]').forEach(b => { b.onclick = () => { at = Number(b.dataset.i); liked = all[at].site; steps(); }; });
-  inp.oninput = check; q('#fd-form').onsubmit = e => { e.preventDefault(); const v = value(); if (v === undefined) return; box.close(); o.use(v, all[at] ? SITES[all[at].site][0] : ''); };
+  inp.oninput = check; q('#fd-form').onsubmit = e => { e.preventDefault(); const v = value(); if (v === undefined) return; box.close(); o.use(v, all[at] ? SITES[all[at].site][0] : '', inp.value.trim()); };
   if (o.auto) q('#fd-auto').onclick = () => askKey(o.auto, o.back);
   box.onclose = () => o.back?.(); steps(); (matchMedia('(pointer: fine)').matches ? inp : q('#fd-title')).focus();
 }
@@ -1281,7 +1349,7 @@ function askKey(done, back) {
     dialog(`<p class="fd-means">The Mac app keeps your key in the Mac’s own Keychain. Add it in Data Settings, and prices fill in by themselves.</p><ol><li>${out('https://finnhub.io/register', 'Get a free key', 'btn')}<span>Sign up at Finnhub, then copy the long code called API key.</span></li><li><button type="button" class="btn quiet" id="fd-set">Open Data Settings</button><span>Paste it there and press Save.</span></li></ol><p class="fd-fine">Finnhub’s free plan is for personal use, so don’t republish its prices.</p>`, 'Today’s prices, by themselves');
     q('#fd-set').onclick = () => { box.close(); native.settings().catch(() => {}); }; box.onclose = () => back?.(); return;
   }
-  dialog(`<p class="fd-means">Finnhub is a price service. It gives each person a free key, which is like a library card for its prices. You do this once.</p>
+  dialog(`<p class="fd-means">Finnhub is a price service. It gives each person a free key, which is like a library card for its prices. It covers every company that trades in the US, including ones from other countries such as Toyota and SAP. You do this once.</p>
     <ol><li>${out('https://finnhub.io/register', 'Get a free key', 'btn')}<span>Opens Finnhub in a new tab. Sign up there, or sign in.</span></li><li>Copy the long code called <b>API key</b> from its Dashboard page.</li>
     <li><form id="fd-form"><label for="fd-in">Paste it here</label><div><input id="fd-in" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="300"><button class="btn">Check it</button></div><p id="fd-say" role="status">${have ? 'A key is saved in this browser and working. Paste a new one to replace it.' : ''}</p></form></li></ol>
     <p class="fd-fine">Your key is saved in this browser only, and is sent to Finnhub and nobody else. The free plan is for personal use, so don’t republish its prices.${have ? ' <button type="button" id="fd-forget">Forget my key</button>' : ''}</p>`, 'Today’s prices, by themselves');
@@ -1367,18 +1435,19 @@ function latest(facts) {
   const raw = (facts.facts['us-gaap'].Assets?.units?.USD || []).filter(x => /^(10-K|20-F|40-F)$/.test(x.form) && x.end < e.end && x.fp === 'FY').sort((a, b) => a.end < b.end ? -1 : a.end > b.end ? 1 : a.filed < b.filed ? 1 : -1).at(-1); return { ref: e.end, accn: e.accn, form: e.form, filed: e.filed, year: /^10-Q/.test(e.form) ? raw?.accn : null };
 }
 
+// `pages.foreign` = a company from outside the US (scripts/foreign.mjs): one full report a year, amounts in `pages.cur`, and under international rules (`pages.ifrs`) rent agreements count as debt.
 // `pages` = {cash, balance, year}: that report's own printed statements, and the cash flow statement of the last yearly report, when we could read them
 function fromFacts(facts, today = new Date().toISOString().slice(0, 10), pages = {}) {
   const R = reader(facts), v = {}, src = {}, put = (k, val, s) => { v[k] = val; src[k] = s; }, none = note => { for (const k of ['shares', 'netDebt', 'sales', 'ebitda', 'ebit', 'earn']) put(k, null, gap(note)); };
   const ends = ['Assets', 'StockholdersEquity', 'LiabilitiesAndStockholdersEquity'].flatMap(t => R.list(t).filter(e => !e.start).map(e => e.end)), ref = ends.sort().at(-1);
   if (!ref) { none(facts.facts?.['ifrs-full'] ? 'This company reports under IFRS, which I can’t read yet. Type the number from its report.' : 'The SEC has no US-dollar GAAP figures for this company. Type the number from its report.'); return { v, src, ref: null }; }
-  const old = day(today) - day(ref) > 200 ? `The latest report I can find is for ${ref}. That is old. ` : '';
+  const away = !!pages.foreign, $ = pages.cur && pages.cur !== 'USD' ? pages.cur + ' ' : '$', old = day(today) - day(ref) > (away ? 480 : 200) ? `The latest report I can find is for ${ref}. That is old. ` : '';
   const flag = (...n) => { const note = [old.trim(), ...n].filter(Boolean).join(' '); return { flag: note ? 'check' : '', note }; };
   const why = (tags, what) => { const t = tags.map(x => R.ltm(x, ref)).filter(x => x.why && x.why !== 'not reported').sort((a, b) => (b.last || '').localeCompare(a.last || ''))[0]; return `I can’t build the last twelve months of ${what} to ${ref}` + (t ? `: ${t.why}.` : ': the company uses no tag I know for it.') + ' Type it from the report.'; };
 
   // sales
   const rev = REVENUE.map(t => R.ltm(t, ref)).filter(r => r.v != null).sort((a, b) => b.v - a.v);
-  if (rev.length) { const lo = rev.at(-1), odd = rev[0].v > lo.v * 1.01; put('sales', rev[0].v, source(rev[0].parts, ref, { tag: rev[0].tag, ...flag(odd && `The filing has two sales totals. I used the larger; the other is $${lo.v.toFixed(1)}M.`) })); } else put('sales', null, gap(why(REVENUE, 'sales')));
+  if (rev.length) { const lo = rev.at(-1), odd = rev[0].v > lo.v * 1.01; put('sales', rev[0].v, source(rev[0].parts, ref, { tag: rev[0].tag, ...flag(odd && `The filing has two sales totals. I used the larger; the other is ${$}${lo.v.toFixed(1)}M.`) })); } else put('sales', null, gap(why(REVENUE, 'sales')));
 
   // earnings
   const ni = R.first(EARN, t => R.ltm(t, ref));
@@ -1405,13 +1474,13 @@ function fromFacts(facts, today = new Date().toISOString().slice(0, 10), pages =
     if (bad) stuck = `The cash flow statement has a line called “${bad.label}”, but I can’t build its last twelve months: ${bad.r.why}. Without it EBITDA would be too low, so add it up from the report.`;
     else { const all = got.find(x => DA.includes(x.tag)), rest = got.filter(x => x !== all), sum = rest.reduce((a, x) => a + x.r.v, 0), use = all && rest.length > 1 && Math.abs(sum - all.r.v) < all.r.v * 0.005 ? [all] : got; da = { v: use.reduce((a, x) => a + x.r.v, 0), bits: use.map(x => [x.label, x.r]) }; if (own.length && use === got) say = `This includes “${own[0].label}”, a line the company names in its own way. Check that it belongs.`; }
   } else if (dep && am && (!whole || dep.v + am.v > whole.v * 1.05)) { da = { v: dep.v + am.v, bits: [['Depreciation', dep], ['Amortization', am]] }; say = whole ? 'Depreciation and amortization add up to more than the combined line, so I used the two separate lines.' : 'Depreciation and amortization are reported on separate lines. I added them.'; }
-  else if (whole) { da = { v: whole.v, bits: [['Depreciation and amortization', whole]] }; if (am && am.v > 0) say = `The company also reports $${am.v.toFixed(1)}M of amortization, and I couldn’t tell whether it is already in here. Check the cash flow statement.`; }
+  else if (whole) { da = { v: whole.v, bits: [['Depreciation and amortization', whole]] }; if (am && am.v > 0) say = `The company also reports ${$}${am.v.toFixed(1)}M of amortization, and I couldn’t tell whether it is already in here. Check the cash flow statement.`; }
   if (ebit && da) {
     const parts = [...ebit.parts.map(p => ({ ...p, of: 'EBIT' })), ...da.bits.flatMap(([n, r]) => r.parts.map(p => ({ ...p, of: n })))];
     put('ebitda', ebit.v + da.v, source(parts, ref, { bridge: [['EBIT', ebit.v], ...da.bits.map(([n, r]) => [n, r.v])], ...flag(built, say) }));
   } else {
     const half = dep || am;
-    put('ebitda', null, { ...gap(!ebit ? 'EBITDA starts from operating profit, which is missing.' : stuck ? stuck : half ? `I found ${dep ? 'depreciation' : 'amortization'} ($${half.v.toFixed(1)}M) but not ${dep ? 'amortization' : 'depreciation'} for the same twelve months, so EBITDA would be too low. Add it up from the cash flow statement.` : why([...DA, ...DEP, ...AMORT], 'depreciation and amortization')), bridge: ebit ? [['EBIT', ebit.v], ...(half ? [[dep ? 'Depreciation' : 'Amortization', half.v]] : [])] : undefined });
+    put('ebitda', null, { ...gap(!ebit ? 'EBITDA starts from operating profit, which is missing.' : stuck ? stuck : half ? `I found ${dep ? 'depreciation' : 'amortization'} (${$}${half.v.toFixed(1)}M) but not ${dep ? 'amortization' : 'depreciation'} for the same twelve months, so EBITDA would be too low. Add it up from the cash flow statement.` : why([...DA, ...DEP, ...AMORT], 'depreciation and amortization')), bridge: ebit ? [['EBIT', ebit.v], ...(half ? [[dep ? 'Depreciation' : 'Amortization', half.v]] : [])] : undefined });
   }
 
   // diluted shares: the newest quarter's average, not a twelve-month figure
@@ -1423,10 +1492,10 @@ function fromFacts(facts, today = new Date().toISOString().slice(0, 10), pages =
     const n = both.val * (unit || 1) / M, wrong = c ? n / c < 0.01 : n < 1, off = c && (n / c > 1.35 || n / c < 0.8);
     // A yearly report only gives the average over the whole year. The count on its cover is newer: use that, plus the extra shares options and the like could add.
     const plain = R.list('WeightedAverageNumberOfSharesOutstandingBasic', 'shares').find(e => e.start === both.start && e.end === both.end), late = cover && day(cover.end) - day(ref), extra = plain && unit === 1 ? (both.val - plain.val) / M : -1;
-    const newer = c && span(both) > 120 && extra >= 0 && late >= 0 && late < 150 && c / (plain.val / M) > 0.85 && c / (plain.val / M) < 1.15;
+    const newer = !away && c && span(both) > 120 && extra >= 0 && late >= 0 && late < 150 && c / (plain.val / M) > 0.85 && c / (plain.val / M) < 1.15;
     if (newer) put('shares', c + extra, source([R.part('Shares on the report’s cover', cover), { ...R.part('Extra shares options could add', both), v: extra }], ref, { period: `counted ${cover.end}`, tag: 'EntityCommonStockSharesOutstanding', ...(ni && ni.v < 0 ? flag('The company made a loss, so the filing may leave some possible shares out.') : { note: 'The newest count, from the report’s cover, plus the extra shares options could add.' }) }));
     else if (wrong) put('shares', null, gap(`The filing gives ${both.val.toLocaleString('en-US')} diluted shares, which ${c ? `can’t be right next to the ${c.toFixed(1)}M on its cover` : 'looks far too few, so its units are probably wrong'}. Type it from the income statement.`));
-    else put('shares', n, source([{ ...R.part('Average diluted shares', both), v: n }], ref, { period: `${Math.round(span(both) / 7)} weeks to ${ref}`, tag: 'WeightedAverageNumberOfDilutedSharesOutstanding', ...flag(unit > 1 && `The filing’s data gives this as ${both.val.toLocaleString('en-US')}. I read that as ${unit === 1e6 ? 'millions' : 'thousands'}, because its cover shows ${c.toFixed(1)}M shares.`, span(both) > 120 && 'This is the average over the whole year, because the last quarter is not given on its own.', off && `The report’s cover shows ${c.toFixed(1)}M shares. A split or a second share class could explain the gap.`, ni && ni.v < 0 && 'The company made a loss, so the filing may leave some possible shares out.') }));
+    else put('shares', n, source([{ ...R.part('Average diluted shares', both), v: n }], ref, { period: `${Math.round(span(both) / 7)} weeks to ${ref}`, tag: 'WeightedAverageNumberOfDilutedSharesOutstanding', ...flag(unit > 1 && `The filing’s data gives this as ${both.val.toLocaleString('en-US')}. I read that as ${unit === 1e6 ? 'millions' : 'thousands'}, because its cover shows ${c.toFixed(1)}M shares.`, !away && span(both) > 120 && 'This is the average over the whole year, because the last quarter is not given on its own.', off && `The report’s cover shows ${c.toFixed(1)}M shares. A split or a second share class could explain the gap.`, ni && ni.v < 0 && 'The company made a loss, so the filing may leave some possible shares out.') }));
   } else put('shares', null, gap(`No diluted share count for the period to ${ref}. Type it from the income statement.` + (cover ? ` The cover page shows ${(cover.val / M).toFixed(1)}M basic shares.` : '')));
 
   // net debt = everything borrowed - cash and short-term investments, on the balance date
@@ -1434,19 +1503,19 @@ function fromFacts(facts, today = new Date().toISOString().slice(0, 10), pages =
   const debt = []; if (long) { debt.push(['Long-term debt', long]); if (sAll) debt.push(['Debt due within a year', sAll]); else { if (sLt) debt.push(['Long-term debt due within a year', sLt]); if (sX[0]) debt.push(['Short-term borrowing', sX[0]]); } } else if (total) { debt.push(['Total long-term debt', total]); if (sX[0]) debt.push(['Short-term borrowing', sX[0]]); } else if (sAll) debt.push(['Debt due within a year', sAll]); else { if (sLt) debt.push(['Long-term debt due within a year', sLt]); if (sX[0]) debt.push(['Short-term borrowing', sX[0]]); }
   const B = pages.balance?.ends?.[0] === ref ? pages.balance.rows : [], below = B.slice(B.findIndex(r => r.tag === 'Assets') + 1);
   // the printed balance sheet has the last word: its debt lines add up without overlaps, while the notes repeat totals
-  const known = [...LONG, 'LongTermDebt', ...SHORT_ALL, ...SHORT_LT, ...SHORT_X], onPage = below.filter(r => r.vals[0] > 0 && !/\btotal\b/i.test(r.label) && (known.includes(r.tag) || (LOAN.test(r.label) && !/receivable|securit|investment|issuance|asset|stock|capital/i.test(r.label))));
-  const own = onPage.filter(r => !known.includes(r.tag)), asRow = r => ({ tag: r.tag, v: r.vals[0], e: { val: r.vals[0] * M, end: ref, form: cash?.e.form, filed: cash?.e.filed, accn: cash?.e.accn } });
+  const known = [...LONG, 'LongTermDebt', ...SHORT_ALL, ...SHORT_LT, ...SHORT_X], rent = r => pages.ifrs && /\bleas(e|es|ing)\b/i.test(r.label) && !/receivable|asset/i.test(r.label), onPage = below.filter(r => r.vals[0] > 0 && !/\btotal\b/i.test(r.label) && (known.includes(r.tag) || rent(r) || (LOAN.test(r.label) && !/receivable|securit|investment|issuance|asset|stock|capital/i.test(r.label))));
+  const own = onPage.filter(r => !known.includes(r.tag) && !rent(r)), noRent = pages.leases > 0 && !onPage.some(rent) && pages.leases > 0.03 * debt.reduce((a, d) => a + d[1].v, 0), asRow = r => ({ tag: r.tag, v: r.vals[0], e: { val: r.vals[0] * M, end: ref, form: cash?.e.form, filed: cash?.e.filed, accn: cash?.e.accn } });
   const offPage = debt.length && B.length > 8 && !onPage.length; if (onPage.length) debt.splice(0, debt.length, ...onPage.map(r => [r.label, asRow(r)]));
   if (cash) {
     const bits = [...debt.map(([n, r]) => [n, r.v, r]), ['Cash', -cash.v, cash], ...(inv ? [['Short-term investments', -inv.v, inv]] : [])];
     const lost = !debt.length && R.lately([...LONG, 'LongTermDebt', ...SHORT_ALL, ...SHORT_LT, ...SHORT_X], ref);
-    const used = new Set([cash.tag, inv?.tag]), stop = B.findIndex(r => r.tag === 'AssetsCurrent');
+    const used = new Set([cash.tag, inv?.tag]), stop = B.findIndex(r => r.tag === 'AssetsCurrent'), begin = B.findIndex(r => r.tag === 'AssetsNoncurrent') + 1; // some balance sheets print long-term assets first
     // other short-term investments printed above "total current assets"
-    const more = B.slice(0, Math.max(0, stop)).filter(r => !used.has(r.tag) && r.vals[0] > 0 && LIQUID.test(r.label) && !NOT_LIQUID.test(r.label) && Math.abs(r.vals[0] - (inv?.v || 0)) > 0.0005);
+    const more = B.slice(begin < stop ? begin : 0, Math.max(0, stop)).filter(r => !used.has(r.tag) && r.vals[0] > 0 && LIQUID.test(r.label) && !NOT_LIQUID.test(r.label) && Math.abs(r.vals[0] - (inv?.v || 0)) > 0.0005);
     for (const r of more) bits.push([r.label, -r.vals[0], { e: { val: r.vals[0] * M, end: ref, form: cash.e.form, filed: cash.e.filed, accn: cash.e.accn } }]);
     const shares = more.find(r => /equity/i.test(r.label));
     const clean = !debt.length && !lost && B.length > 8;
-    put('netDebt', bits.reduce((s, b) => s + b[1], 0), source(bits.map(([n, x, r]) => ({ ...R.part(n, r.e), v: x })), ref, { period: `On ${ref}`, bridge: bits.map(b => [b[0], b[1]]), ...(clean && !old ? { flag: '', note: 'The balance sheet has no loan or bond line, so net debt is just the cash, below zero.' } : flag(own.length ? `This counts “${own[0].label}” ($${own[0].vals[0].toFixed(1)}M) as debt, by its name on the balance sheet. Check that it belongs.` : offPage ? 'This debt is in the notes but has no line of its own on the balance sheet. Check it.' : lost ? 'It reported debt within the last year, but not on this date. This counts cash only, so check the balance sheet.' : !debt.length && 'I found no debt line, so this counts cash only. Check the balance sheet.', shares && `This takes off “${shares.label}”, which can swing in value. Some people leave that out.`)) }));
+    put('netDebt', bits.reduce((s, b) => s + b[1], 0), source(bits.map(([n, x, r]) => ({ ...R.part(n, r.e), v: x })), ref, { period: `On ${ref}`, bridge: bits.map(b => [b[0], b[1]]), ...(clean && !old && !noRent ? { flag: '', note: 'The balance sheet has no loan or bond line, so net debt is just the cash, below zero.' } : flag(noRent && `It also owes ${$}${pages.leases.toFixed(1)}M on leases, and I couldn’t tell whether that is already in here. Check the debt note.`, own.length ? `This counts “${own[0].label}” (${$}${own[0].vals[0].toFixed(1)}M) as debt, by its name on the balance sheet. Check that it belongs.` : offPage ? 'This debt is in the notes but has no line of its own on the balance sheet. Check it.' : lost ? 'It reported debt within the last year, but not on this date. This counts cash only, so check the balance sheet.' : !debt.length && 'I found no debt line, so this counts cash only. Check the balance sheet.', shares && `This takes off “${shares.label}”, which can swing in value. Some people leave that out.`)) }));
   } else put('netDebt', null, gap(`No cash figure for ${ref}. Type debt minus cash from the balance sheet.`));
   return { v, src, ref };
 }
@@ -1483,10 +1552,11 @@ const { search, sameField, lookup } = (() => {
 
 
 
-let mode = null, index = null, helped = false, can = { sec: false, finnhub: false };
+
+let mode = null, index = null, world = null, helped = false, can = { sec: false, finnhub: false };
 const json = async url => { const r = await fetch(url); if (!r.ok) throw new Error('missing'); return r.json(); };
 const plain = s => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-const files = new Map(), company = t => { if (!files.has(t)) files.set(t, json(`data/c/${encodeURIComponent(t)}.json`).catch(e => { files.delete(t); throw e; })); return files.get(t); };
+const files = new Map(), abroad = t => !!index?.list.find(c => c.t === t)?.w, company = t => { if (!files.has(t)) files.set(t, json(`data/${abroad(t) ? 'w' : 'c'}/${encodeURIComponent(t)}.json`).then(inDollars).catch(e => { files.delete(t); throw e; })); return files.get(t); };
 
 async function helper(what, q) {
   const LOST = 'CCAlly’s helper isn’t running, so I can’t look anything up.'; let r;
@@ -1494,16 +1564,21 @@ async function helper(what, q) {
   const j = await r.json().catch(() => null); if (!r.ok || !j) throw new Error(j?.error?.message || LOST); return j;
 }
 const local = () => /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+// US companies, then the ones from the rest of the world, which come with the exchange rates
+async function start() {
+  const [us, rest] = await Promise.all([json('data/index.json'), json('data/world.json').catch(() => null)]); setRates(rest?.fx); const have = new Set(us.list.flatMap(c => [c.t, c.cik])); world = (rest?.list || []).filter(c => !have.has(c.t) && !have.has(c.cik));
+  index = { ...us, list: [...us.list, ...world] };
+}
 async function status() {
   await prices.start();
-  if (local()) { try { const s = await helper('status', {}); if (s.sec) { mode = 'live'; helped = s.finnhub; return { ...s, finnhub: s.finnhub || prices.ready() }; } } catch {} }
-  index = await json('data/index.json'); mode = 'saved'; can = await native.status(); return { sec: true, finnhub: prices.ready(), live: can.sec, saved: index.made, count: index.list.length };
+  if (local()) { try { const s = await helper('status', {}); if (s.sec) { await start().catch(() => {}); mode = 'live'; helped = s.finnhub; return { ...s, finnhub: s.finnhub || prices.ready() }; } } catch {} }
+  await start(); mode = 'saved'; can = await native.status(); return { sec: true, finnhub: prices.ready(), live: can.sec, saved: index.made, count: index.list.length - world.length, away: world.length, lands: new Set(world.map(c => c.w)).size };
 }
 // exact ticker, exact name, then names that start with it, tickers that start with it, names that contain it
 function search(list, q) {
   const w = plain(q), up = q.trim().toUpperCase(); if (!w) return [];
   const score = c => { const n = plain(c.name); return c.t === up ? 0 : n === w ? 1 : n.startsWith(w + ' ') ? 2 : n.startsWith(w) ? 3 : c.t.startsWith(up) ? 4 : (' ' + n).includes(' ' + w) ? 5 : 9; };
-  return list.map((c, i) => [score(c), i, c]).filter(x => x[0] < 9).sort((a, b) => a[0] - b[0] || a[1] - b[1]).slice(0, 7).map(x => ({ ...x[2], exact: x[0] < 2 }));
+  return list.map((c, i) => [score(c), i, c]).filter(x => x[0] < 9).sort((a, b) => a[0] - b[0] || (b[2].s || 0) - (a[2].s || 0) || a[1] - b[1]).slice(0, 7).map(x => ({ ...x[2], exact: x[0] < 2 }));
 }
 async function live(t) {
   let hit = index.list.find(c => c.t === t);
@@ -1517,19 +1592,21 @@ async function live(t) {
 // Peers by a wider net: the same industry in NYU Stern's grouping, closest in yearly sales, from the companies we have figures for.
 let groups = null;
 function sameField(ind, list, t, n = 8) {
-  const g = ind.of[t], me = list.find(c => c.t === t); if (g == null || !(me?.s > 0)) return []; const far = c => Math.abs(Math.log(c.s / me.s));
-  return list.filter(c => c.t !== t && c.cik !== me.cik && c.s > 0 && ind.of[c.t] === g).sort((a, b) => far(a) - far(b)).slice(0, n).map(({ t, name, cik, s }) => ({ t, name, cik, sales: s, from: 'field', trade: ind.groups[g] }));
+  const at = c => ind.of[c.t] ?? c.g, me = list.find(c => c.t === t), g = me && at(me); if (g == null || !(me?.s > 0)) return []; const far = c => Math.abs(Math.log(c.s / me.s));
+  return list.filter(c => c.t !== t && c.cik !== me.cik && c.s > 0 && at(c) === g).sort((a, b) => far(a) - far(b)).slice(0, n).map(({ t, name, cik, s, w }) => ({ t, name, cik, sales: s, w, from: 'field', trade: ind.groups[g] }));
 }
 async function peers(t) {
-  const base = mode === 'live' ? await helper('peers', { t }).catch(() => ({ list: [] })) : (await company(t).catch(() => ({}))).peers || { list: [] };
-  try { index ??= await json('data/index.json'); groups ??= await json('data/industry.json'); const have = new Set(base.list.map(p => p.t)); return { ...base, list: [...base.list, ...sameField(groups, index.list, t).filter(p => !have.has(p.t))] }; } catch { return base; }
+  const base = mode === 'live' && !abroad(t) ? await helper('peers', { t }).catch(() => ({ list: [] })) : (await company(t).catch(() => ({}))).peers || { list: [] };
+  try { if (!index) await start(); groups ??= await json('data/industry.json'); const have = new Set(base.list.map(p => p.t)); return { ...base, list: [...base.list, ...sameField(groups, index.list, t).filter(p => !have.has(p.t))] }; } catch { return base; }
 }
 async function lookup(what, q = {}) {
   if (what === 'status') return status();
+  if (what === 'quote' && homeOf(q.t)) throw new Error(`It trades in ${homeOf(q.t).city}, which the free price service doesn’t cover.`);
   if (what === 'quote' && prices.ready()) { const p = await prices.quote(q.t, q.again); return { price: p.price, src: { kind: 'finnhub', label: 'Finnhub', date: p.date, at: p.at, period: '', url: '', flag: '', note: '' } }; }
   if (what === 'quote' && !helped) throw new Error('Free prices can’t be shared with everyone, so this one needs you.');
   if (what === 'peers') return peers(q.t);
-  if (mode === 'live') return helper(what, q);
+  if (what === 'company' && abroad(q.t)) return company(q.t); // the live lookup can't read these yearly reports
+  if (mode === 'live' && !abroad(q.t)) return helper(what, q);
   if (what === 'search') return { list: search(index.list, q.q || '') };
   let why = 'This company isn’t in the free SEC set.'; if (what === 'company' && can.sec) { try { return await live(q.t); } catch (e) { why = e.message; } }
   const c = await company(q.t).catch(() => { throw new Error(why); });
@@ -1549,6 +1626,7 @@ const { renderBuild } = (() => {
 
 
 
+
 const TOP = 6, x1 = v => v === NM ? 'NM' : has(v) ? v.toFixed(1) + 'x' : '?', short = n => String(n).replace(/[,.]?\s+(inc|corp|corporation|company|co|ltd|limited|plc|holdings?|group|technologies|technology|holding)\b\.?/gi, '').trim() || n;
 const WORDS = { mcap: 'Price × diluted shares.', ev: 'Market cap + net debt.', evSales: 'EV ÷ sales.', evEbitda: 'EV ÷ EBITDA.', evEbit: 'EV ÷ EBIT.', pe: 'Market cap ÷ earnings.' };
 const HINT = { price: 'What one share costs today.', shares: 'In millions, counting the shares that options and convertibles could add.', netDebt: 'Debt minus cash and short-term investments. Below zero means more cash than debt.', sales: 'Last twelve months, in $ millions.', ebitda: 'Operating profit with depreciation and amortization added back.', ebit: 'Operating profit, before interest and tax.', earn: 'Net income: what is left for the owners.' };
@@ -1558,7 +1636,7 @@ const today = () => new Date().toLocaleDateString('en-CA'); // the reader's own 
 const usd = v => v < 0 ? 'below $0' : '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const say = (k, v) => k === 'price' ? usd(v) : k === 'shares' ? big(v).replace('$', '') + ' shares' : big(v);
 // A share price goes stale the moment the market has traded since. The stored source stays as it was; this only changes what we show.
-const srcOf = (c, k) => { const s = c.src[k] || {}; return k === 'price' && has(c.v.price) && (s.kind === 'you' || s.kind === 'finnhub') && !isFresh(s.date) ? { ...s, flag: 'check', stale: true, note: `The market has traded since then. ${prices.ready() && c.t ? 'Refresh it.' : 'Look it up again.'}` } : s; };
+const srcOf = (c, k) => { const s = c.src[k] || {}; return k === 'price' && has(c.v.price) && (s.kind === 'you' || s.kind === 'finnhub') && !isFresh(s.date) ? { ...s, flag: 'check', stale: true, note: `The market has traded since then. ${prices.ready() && c.t && !homeOf(c.t) ? 'Refresh it.' : 'Look it up again.'}` } : s; };
 
 const SHEETS = [
   { id: 'company', name: 'Company' }, { id: 'peers', name: 'Peers' },
@@ -1619,7 +1697,7 @@ function renderBuild(view, ctx) {
     busy.add(c.id); refresh();
     const live = () => cos.find(x => x.id === c.id), one = async (what, ok, keys) => { try { const r = await get(what, { t: c.t }), n = live(); if (n) ok(n, r); } catch (e) { const n = live(); if (n) keys.forEach(k => { if (!has(n.v[k]) && n.src[k]?.kind !== 'you') n.src[k] = missing(k, `${e.message} Type it in and I’ll carry on.`); }); } save(); if (!gone) refresh(); };
     await Promise.all([
-      one('company', (n, r) => { INPUTS.slice(1).forEach(k => put(n, k, r.v[k], r.src[k])); n.cik = r.cik; }, INPUTS.slice(1)),
+      one('company', (n, r) => { INPUTS.slice(1).forEach(k => put(n, k, r.v[k], r.src[k])); n.cik = r.cik; n.cur = r.cur; n.ratio = r.ratio; n.yearTo = r.where ? r.end : ''; }, INPUTS.slice(1)),
       one('quote', (n, r) => put(n, 'price', r.price, r.src), ['price']),
     ]);
     busy.delete(c.id); if (gone) return; refresh();
@@ -1628,7 +1706,7 @@ function renderBuild(view, ctx) {
   }
   // Prices again for everyone with a ticker, except ones typed since the market last opened. Sample rows stay as printed.
   async function freshen(again, only) {
-    if (!prices.ready() || gone) return; const list = cos.filter(c => c.t && !busy.has(c.id) && (only ? c.id === only : c.src.price?.kind !== 'sample' && !(c.src.price?.kind === 'you' && isFresh(c.src.price.date)))); if (!list.length) return; let bad = '';
+    if (!prices.ready() || gone) return; const list = cos.filter(c => c.t && !homeOf(c.t) && !busy.has(c.id) && (only ? c.id === only : c.src.price?.kind !== 'sample' && !(c.src.price?.kind === 'you' && isFresh(c.src.price.date)))); if (!list.length) return; let bad = '';
     list.forEach(c => busy.add(c.id)); refresh();
     await Promise.all(list.map(async c => { try { const r = await get('quote', { t: c.t, again }), n = cos.find(x => x.id === c.id); if (n) { n.v.price = r.price; n.src.price = r.src; } } catch (e) { bad = e.message; } finally { busy.delete(c.id); } }));
     save(); if (gone) return; refresh(); if (bad && again) toast(bad);
@@ -1636,10 +1714,10 @@ function renderBuild(view, ctx) {
   const keyed = () => { api = { ...(api || {}), finnhub: prices.ready() }; if (gone) return; if (sheet < 2) build(); else refresh(); if (prices.ready()) { guide.react('excited'); freshen(true); } };
   function find(td = sel) { // where this number lives, and a box to put it in
     if (!td) return; if (editing) finish(true); const k = td.dataset.k, i = Number(td.dataset.i), id = cos[i]?.id, c = cos[i]; if (!c) return;
-    findNumber({ k, t: c.t, name: short(c.name), label: LABEL[k], was: c.v[k], money: k !== 'price', parse: raw => read(k, raw), say: v => say(k, v), auto: k === 'price' && c.t && !prices.ready() ? keyed : null, back: () => { if (!gone) grid.querySelector(`td[data-k="${k}"][data-i="${i}"]`)?.focus({ preventScroll: true }); },
-      use: (v, site) => { const n = cos.find(x => x.id === id); if (!n || gone) return; snap(); n.v[k] = v; n.src[k] = typedBy(k, site); save(); refresh(); guide.react('happy'); } });
+    findNumber({ k, t: c.t, name: short(c.name), label: LABEL[k], was: c.v[k], money: k !== 'price', paid: k !== 'shares', cur: c.cur, ratio: c.ratio, parse: raw => read(k, raw), say: v => say(k, v), auto: k === 'price' && c.t && !homeOf(c.t) && !prices.ready() ? keyed : null, back: () => { if (!gone) grid.querySelector(`td[data-k="${k}"][data-i="${i}"]`)?.focus({ preventScroll: true }); },
+      use: (v, site, raw) => { const n = cos.find(x => x.id === id); if (!n || gone) return; snap(); n.v[k] = v; n.src[k] = typedBy(k, site, raw); save(); refresh(); guide.react('happy'); } });
   }
-  const typedBy = (k, site) => ({ kind: 'you', label: site ? `Typed by you, from ${site}` : 'Typed by you', date: k === 'price' ? session() : today(), flag: '', note: '' });
+  const typedBy = (k, site, raw) => ({ kind: 'you', label: site ? `Typed by you, from ${site}` : 'Typed by you', date: k === 'price' ? session() : today(), flag: '', note: (k !== 'shares' && raw && readMoney(raw)?.note) || '' });
   async function side() { // peer ideas and news, only for a company we can look up
     const c = cos[0]; if (!c?.t || !canFind()) return; const id = c.id;
     const mine = () => !gone && cos[0]?.id === id;
@@ -1675,7 +1753,7 @@ function renderBuild(view, ctx) {
 
   function finder() {
     const first = sheet === 0, c = cos[0];
-    const off = api === false ? 'Lookups are off, because this page was opened as a file. Type any name and fill in the numbers yourself.' : api?.live ? `Company figures come live from the SEC. ${api.finnhub ? 'Prices come from your Finnhub key.' : 'Share prices need you.'}` : api?.saved ? `${api.count.toLocaleString('en-US')} US companies fill in from their SEC reports, collected ${api.saved}. ${api.finnhub ? 'Share prices fill in from your Finnhub key.' : 'Share prices need you.'} For any other company, I’ll show you where to look.` : api && !api.finnhub ? 'Company figures fill in from the SEC. Share prices need you.' : '';
+    const off = api === false ? 'Lookups are off, because this page was opened as a file. Type any name and fill in the numbers yourself.' : api?.live ? `Company figures come live from the SEC. ${api.finnhub ? 'Prices come from your Finnhub key.' : 'Share prices need you.'}` : api?.saved ? `${api.count.toLocaleString('en-US')} US companies${api.away ? ` and ${api.away.toLocaleString('en-US')} from ${api.lands} other places` : ''} fill in from their official reports, collected ${api.saved}. ${api.finnhub ? 'Share prices fill in from your Finnhub key.' : 'Share prices need you.'} For any other company, I’ll show you where to look, in any currency.` : api && !api.finnhub ? 'Company figures fill in from the SEC. Share prices need you.' : '';
     grid.innerHTML = `<div class="finder">
       ${first ? (c ? `<div class="pick"><p class="big">${esc(c.name)}${c.t ? ` <span>${esc(c.t)}</span>` : ''}</p><p id="tally"></p></div>` : '<p class="big">Which company do you want to value?</p>') : `<ul class="crew">${cos.slice(1).map((p, i) => `<li data-id="${p.id}"><b>${esc(p.name)}</b><span>${esc(p.t)}</span><i data-got="${i + 1}"></i><button type="button" data-drop="${i + 1}" aria-label="Remove ${esc(p.name)}">Remove</button></li>`).join('') || '<li class="none">No peers yet. Four or five good ones are plenty.</li>'}</ul>`}
       <label class="find"><span>${first ? (c ? 'Change the company' : 'Name or ticker') : 'Add a peer'}</span><input id="q" type="text" autocomplete="off" spellcheck="false" maxlength="60" placeholder="${first ? 'Credo or CRDO' : 'Name or ticker'}" aria-describedby="off"></label>
@@ -1691,7 +1769,7 @@ function renderBuild(view, ctx) {
     if (none) return '<p class="off">I couldn’t find any likely peers for this one. Name some yourself, and check its yearly report for who it competes with.</p>'; if (!ideas) return cos[0]?.t && canFind() ? '<p class="off" role="status">Looking for likely peers…</p>' : '';
     const r = ideas.find(p => p.from === 'report'), z = ideas.find(p => p.from === 'size'), w = ideas.find(p => p.from === 'field'), G = [['finnhub', 'Listed as similar by Finnhub'], ['report', r && `Named as competitors in <a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${esc(short(cos[0].name))}’s yearly report</a>, filed ${esc(r.date)}`], ['size', z && `Same SEC industry${z.trade ? ` (${esc(z.trade.toLowerCase())})` : ''}, closest in yearly sales`], ['field', w && `Same wider industry (${esc(w.trade)}) in <a href="https://pages.stern.nyu.edu/~adamodar/New_Home_Page/datacurrent.html" target="_blank" rel="noopener noreferrer">NYU Stern’s list</a>, closest in yearly sales`]];
     const left = ideas.filter(p => !cos.some(x => x.t === p.t)); if (!left.length) return '';
-    return `<div class="ideas"><p><b>Ideas to check.</b> Press one to add it, if you’d defend the choice.</p>${cos.length === 1 && left.length > 1 ? `<div><button type="button" class="five" data-five>Add the first ${['', '', 'two', 'three', 'four', 'five'][Math.min(5, left.length)]} for me</button></div>` : ''}${G.map(([k, say]) => { const l = left.filter(p => p.from === k); return l.length ? `<p>${say}</p><div>${l.map(p => `<button type="button" data-idea="${esc(p.t)}">${esc(short(p.name))}</button>`).join('')}</div>` : ''; }).join('')}</div>`;
+    return `<div class="ideas"><p><b>Ideas to check.</b> Press one to add it, if you’d defend the choice.</p>${cos.length === 1 && left.length > 1 ? `<div><button type="button" class="five" data-five>Add the first ${['', '', 'two', 'three', 'four', 'five'][Math.min(5, left.length)]} for me</button></div>` : ''}${G.map(([k, say]) => { const l = left.filter(p => p.from === k); return l.length ? `<p>${say}</p><div>${l.map(p => `<button type="button" data-idea="${esc(p.t)}">${esc(short(p.name))}${p.w ? `, ${esc(p.w)}` : ''}</button>`).join('')}</div>` : ''; }).join('')}</div>`;
   }
   const ranked = () => ['report', 'finnhub', 'size', 'field'].flatMap(f => (ideas || []).filter(p => p.from === f)).filter((p, i, a) => a.findIndex(q => q.t === p.t) === i && !cos.some(x => x.t === p.t));
   function five() { // a starting set in one press: named rivals first, then the closest in size. The reader still judges them.
@@ -1711,7 +1789,7 @@ function renderBuild(view, ctx) {
   }
   function hits() {
     const w = typed.trim(), el = $('hits'); if (!el) return;
-    el.innerHTML = found.map((h, i) => `<li><button type="button" data-hit="${i}"><b>${esc(h.name)}</b><span>${esc(h.t)}</span></button></li>`).join('') + (w ? `<li><button type="button" data-own><b>Use “${esc(w)}”</b><span>type the numbers myself</span></button></li>` : '');
+    el.innerHTML = found.map((h, i) => `<li><button type="button" data-hit="${i}"><b>${esc(h.name)}</b><span>${esc(h.t)}${h.w ? `, ${esc(h.w)}` : ''}</span></button></li>`).join('') + (w ? `<li><button type="button" data-own><b>Use “${esc(w)}”</b><span>type the numbers myself</span></button></li>` : '');
   }
 
   const KEYS = Object.keys(COL);
@@ -1739,9 +1817,10 @@ function renderBuild(view, ctx) {
   function stamp() {
     const p = $('stamp'), real = cos.filter(c => c.src.price?.kind !== 'sample'); p.hidden = sheet < 2 || !real.length; if (p.hidden) return;
     const have = real.filter(c => has(c.v.price)), old = have.filter(c => srcOf(c, 'price').stale).length, at = Math.min(...have.filter(c => c.src.price.kind === 'finnhub' && c.src.price.at).map(c => c.src.price.at)), looking = real.some(c => busy.has(c.id));
-    const say1 = api?.saved && !api.live ? `Company figures come from SEC reports, collected ${api.saved}.` : api?.sec ? 'Company figures come live from the SEC.' : '';
+    const say1 = api?.saved && !api.live ? `Company figures come from official reports, collected ${api.saved}.` : api?.sec ? 'Company figures come live from the SEC.' : '';
     const say2 = looking ? 'Checking prices…' : !have.length ? 'No share prices yet.' : old ? `${old === 1 ? 'One share price is' : `${old} share prices are`} older than the last trading day, ${session()}.` : `${have.length < real.length ? 'The share prices you have' : 'All share prices'} are from the latest trading day${isFinite(at) ? `. The oldest is from ${nyTime(new Date(at))}` : `, ${session()}`}.`;
-    const words = `${say1} ${say2} `.trimStart(), label = prices.ready() ? 'Refresh prices' : 'Fill in prices for me'; if (p.dataset.now === words + label) return; p.dataset.now = words + label; const b = document.createElement('button'); b.type = 'button'; b.className = 'link'; b.textContent = label; b.disabled = looking; b.onclick = () => prices.ready() ? freshen(true) : askKey(keyed); p.replaceChildren(words, ...(real.some(c => c.t) ? [b] : []));
+    const late = real.filter(c => c.yearTo), say3 = late.length ? `${late.length === 1 ? `${short(late[0].name)} reports` : `${late.length} companies here report`} in full once a year, so ${late.length === 1 ? 'its figures are' : 'theirs are'} for the last full year${late.length === 1 ? `, to ${late[0].yearTo}` : `. The oldest ended on ${late.map(c => c.yearTo).sort()[0]}`}.` : '';
+    const words = [say1, say3, say2, ''].filter((x, n) => x || n === 3).join(' '), label = prices.ready() ? 'Refresh prices' : 'Fill in prices for me'; if (p.dataset.now === words + label) return; p.dataset.now = words + label; const b = document.createElement('button'); b.type = 'button'; b.className = 'link'; b.textContent = label; b.disabled = looking; b.onclick = () => prices.ready() ? freshen(true) : askKey(keyed); p.replaceChildren(words, ...(real.some(c => c.t && !homeOf(c.t)) ? [b] : []));
   }
   function picture(t, i, k) {
     const s = sh(), pic = $('pic'), cap = $('cap'); if (s.id === 'table') return;
@@ -1754,7 +1833,7 @@ function renderBuild(view, ctx) {
     if (!sel) return; const c = cos[sel.dataset.i], k = sel.dataset.k, fx = $('fx'), mine = INPUTS.includes(k), s = srcOf(c, k), t = solveTable(cos), v = mine ? c.v[k] : t.rows[sel.dataset.i][k]; $('ref').textContent = COL[k] + (TOP + Number(sel.dataset.i));
     if (!mine) { const need = v == null && FROM[k].find(n => (INPUTS.includes(n) ? c.v[n] : t.rows[sel.dataset.i][n]) == null); fx.innerHTML = `<p><b>${LABEL[k]}</b> ${v === NM ? `NM, not meaningful: ${LABEL[FROM[k][1]]} is ${c.v[FROM[k][1]] < 0 ? 'below zero' : 'zero'}.` : need ? `Waiting for ${LABEL[need]}.` : WORDS[k]}</p>`; $('parts').hidden = true; return; }
     const where = [s.label, s.period, s.date && (s.kind === 'sec' ? 'filed ' : '') + s.date].filter(Boolean).join(', ');
-    fx.innerHTML = `<p><b>${LABEL[k]}</b> ${where && has(v) ? (s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(where)}</a>` : esc(where)) + '. ' : has(v) ? '' : HINT[k] + ' '}${s.note ? `<span class="${s.flag || ''}">${esc(s.note)}</span>` : has(v) && !where ? HINT[k] : ''}</p>${has(v) && s.flag === 'check' && !s.stale ? '<button type="button" class="okay" data-do="okay">Looks right</button>' : ''}${s.kind === 'sample' ? '' : k === 'price' && c.t && prices.ready() ? '<button type="button" class="okay soft" data-do="again">Refresh</button>' : `<button type="button" class="okay ${has(v) && !s.stale ? 'soft' : ''}" data-do="find">${has(v) && !s.stale ? 'Double-check' : 'Show me where'}</button>`}`;
+    fx.innerHTML = `<p><b>${LABEL[k]}</b> ${where && has(v) ? (s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(where)}</a>` : esc(where)) + '. ' : has(v) ? '' : HINT[k] + ' '}${s.note ? `<span class="${s.flag || ''}">${esc(s.note)}</span>` : has(v) && !where ? HINT[k] : ''}</p>${has(v) && s.flag === 'check' && !s.stale ? '<button type="button" class="okay" data-do="okay">Looks right</button>' : ''}${s.kind === 'sample' ? '' : k === 'price' && c.t && !homeOf(c.t) && prices.ready() ? '<button type="button" class="okay soft" data-do="again">Refresh</button>' : `<button type="button" class="okay ${has(v) && !s.stale ? 'soft' : ''}" data-do="find">${has(v) && !s.stale ? 'Double-check' : 'Show me where'}</button>`}`;
     const P = $('parts'), list = s.parts || []; P.hidden = list.length < 2; if (P.hidden) return; const id = c.id + k; if (P.dataset.id === id + v) return; P.dataset.id = id + v;
     P.innerHTML = `<details${openParts ? ' open' : ''}><summary>How this number was built</summary><table>${list.map(p => `<tr><td>${esc((p.of ? p.of + ': ' : '') + p.label)}</td><td>${p.start ? esc(p.start) + ' to ' : ''}${esc(p.end)}</td><td><a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.form)}</a></td><td>${show(k, p.v)}</td></tr>`).join('')}</table></details>`; P.firstChild.ontoggle = e => { openParts = e.target.open; };
   }
@@ -1772,11 +1851,11 @@ function renderBuild(view, ctx) {
     (FROM[td.dataset.k] || []).forEach(k => grid.querySelector(`td[data-k="${k}"][data-i="${td.dataset.i}"]`)?.classList.add('src')); if (focus) td.focus(); refresh();
   }
   const lo = { price: 0, shares: 0, sales: 0 };
-  const read = (k, raw) => { const v = parseNum(raw, k !== 'price'); return isFinite(v) && Math.abs(v) < 1e9 && (lo[k] == null || v >= 0) && !(v === 0 && (k === 'price' || k === 'shares')) ? v : undefined; };
+  const read = (k, raw) => { const m = k === 'shares' ? { text: raw, rate: 1 } : readMoney(raw), v = m ? parseNum(m.text, k !== 'price') * m.rate : NaN; return isFinite(v) && Math.abs(v) < 1e9 && (lo[k] == null || v >= 0) && !(v === 0 && (k === 'price' || k === 'shares')) ? v : undefined; };
   function edit(start) {
     if (editing || !sel?.classList.contains('in')) return; const c = cos[sel.dataset.i], k = sel.dataset.k; editing = true; snap(); const before = JSON.stringify([c.v[k], c.src[k]]);
     sel.innerHTML = '<input autocomplete="off" spellcheck="false" inputmode="text">'; const inp = sel.firstChild; inp.setAttribute('aria-label', `${LABEL[k]}, ${c.name}`); inp.value = start ?? (has(c.v[k]) ? String(+c.v[k].toFixed(4)) : ''); inp.before_ = before; inp.start = start == null ? inp.value : null; inp.focus(); if (start == null) inp.select();
-    inp.oninput = () => { const v = read(k, inp.value); inp.classList.toggle('no', v === undefined && !!inp.value.trim()); if (v !== undefined) { c.v[k] = v; c.src[k] = typedBy(k); save(); refresh(); } };
+    inp.oninput = () => { const v = read(k, inp.value); inp.classList.toggle('no', v === undefined && !!inp.value.trim()); if (v !== undefined) { c.v[k] = v; c.src[k] = typedBy(k, '', inp.value); save(); refresh(); } };
     inp.onblur = () => editing && finish(true); if (start != null) inp.oninput();
   }
   function finish(keep) {
@@ -1794,7 +1873,7 @@ function renderBuild(view, ctx) {
     if (editing) { if (e.key === 'Enter') { e.preventDefault(); finish(true); step(e.shiftKey ? -1 : 1) || sel.focus(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); sel.focus(); } else if (e.key === 'Tab') { finish(true); if (step(e.shiftKey ? -1 : 1)) e.preventDefault(); } return; }
     const A = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
     if (A) { e.preventDefault(); const ks = sh().cols, k = ks[ks.indexOf(sel.dataset.k) + A[1]], i = Number(sel.dataset.i) + A[0]; select(grid.querySelector(`td[data-k="${k}"][data-i="${i}"]`)); }
-    else if (e.key === 'Enter' || e.key === 'F2') { e.preventDefault(); edit(); } else if ((e.key === 'Backspace' || e.key === 'Delete') && sel.classList.contains('in')) { e.preventDefault(); edit(''); } else if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key.length === 1 && /[\d$.(=\-]/.test(e.key) && sel.classList.contains('in')) { e.preventDefault(); edit(e.key); }
+    else if (e.key === 'Enter' || e.key === 'F2') { e.preventDefault(); edit(); } else if ((e.key === 'Backspace' || e.key === 'Delete') && sel.classList.contains('in')) { e.preventDefault(); edit(''); } else if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key.length === 1 && /[\d$€£¥₹₩.(=\-]/.test(e.key) && sel.classList.contains('in')) { e.preventDefault(); edit(e.key); }
   });
   const keys = e => { if ((e.metaKey || e.ctrlKey) && e.key === 'z' && !editing && undo.length && !e.target.matches?.('input')) { e.preventDefault(); cos = JSON.parse(undo.pop()); save(); if (!cos.length) sheet = 0; build(); refresh(); } };
   addEventListener('keydown', keys); ctx.onLeave(() => removeEventListener('keydown', keys));
@@ -2045,6 +2124,7 @@ return { fixLine, renderFix };
 
 
 
+
 const view = document.getElementById('view'), canvas = document.getElementById('stage'), toastEl = document.getElementById('toast'), back = document.getElementById('back'), loader = document.getElementById('loader');
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const store = {
@@ -2070,6 +2150,7 @@ const DESK = [['build', 'Build a CCA'], ['learn', 'Learn a CCA']];
 const colorOf = k => k === 'build' ? COLORS.berry : speedColor();
 function renderDesk() {
   view.innerHTML = `<h1 class="sr">CCAlly</h1><ul class="shelf">${DESK.map(([k, t]) => `<li><a href="#${k}" data-k="${k}">${t}</a><div data-folder-slot="${k}">${scene ? '' : `<a class="flat" href="#${k}" tabindex="-1" aria-hidden="true" style="--c:${colorOf(k)}"></a>`}</div></li>`).join('')}</ul><a class="slip" href="#fix">${markSvg(COLORS.hair, '#FFFDF8', '#1B1A17')}<span>${fixLine(store)}</span></a>`;
+  view.querySelector('.slip').before(quoteLine());
   const links = [...view.querySelectorAll('a[data-k]')], mark = i => { view.querySelector('.shelf').dataset.hot = i >= 0 ? '1' : ''; links.forEach((a, j) => a.classList.toggle('on', i === j)); };
   links.forEach((a, i) => {
     const on = () => { scene?.setHover(i); mark(i); }, off = () => { scene?.setHover(-1); mark(-1); };

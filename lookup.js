@@ -3,13 +3,14 @@
 // In the Mac app: the same saved figures, plus live SEC figures. Prices come from the reader's own Finnhub key, in either place.
 import { native } from './native.js';
 import { prices } from './prices.js';
+import { setRates, inDollars, homeOf } from './world.js';
 import { fromFacts, latest } from './server/edgar.mjs';
 import { statementPages, readStatement } from './server/statements.mjs';
 
-let mode = null, index = null, helped = false, can = { sec: false, finnhub: false };
+let mode = null, index = null, world = null, helped = false, can = { sec: false, finnhub: false };
 const json = async url => { const r = await fetch(url); if (!r.ok) throw new Error('missing'); return r.json(); };
 const plain = s => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-const files = new Map(), company = t => { if (!files.has(t)) files.set(t, json(`data/c/${encodeURIComponent(t)}.json`).catch(e => { files.delete(t); throw e; })); return files.get(t); };
+const files = new Map(), abroad = t => !!index?.list.find(c => c.t === t)?.w, company = t => { if (!files.has(t)) files.set(t, json(`data/${abroad(t) ? 'w' : 'c'}/${encodeURIComponent(t)}.json`).then(inDollars).catch(e => { files.delete(t); throw e; })); return files.get(t); };
 
 async function helper(what, q) {
   const LOST = 'CCAlly’s helper isn’t running, so I can’t look anything up.'; let r;
@@ -17,16 +18,21 @@ async function helper(what, q) {
   const j = await r.json().catch(() => null); if (!r.ok || !j) throw new Error(j?.error?.message || LOST); return j;
 }
 const local = () => /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+// US companies, then the ones from the rest of the world, which come with the exchange rates
+async function start() {
+  const [us, rest] = await Promise.all([json('data/index.json'), json('data/world.json').catch(() => null)]); setRates(rest?.fx); const have = new Set(us.list.flatMap(c => [c.t, c.cik])); world = (rest?.list || []).filter(c => !have.has(c.t) && !have.has(c.cik));
+  index = { ...us, list: [...us.list, ...world] };
+}
 async function status() {
   await prices.start();
-  if (local()) { try { const s = await helper('status', {}); if (s.sec) { mode = 'live'; helped = s.finnhub; return { ...s, finnhub: s.finnhub || prices.ready() }; } } catch {} }
-  index = await json('data/index.json'); mode = 'saved'; can = await native.status(); return { sec: true, finnhub: prices.ready(), live: can.sec, saved: index.made, count: index.list.length };
+  if (local()) { try { const s = await helper('status', {}); if (s.sec) { await start().catch(() => {}); mode = 'live'; helped = s.finnhub; return { ...s, finnhub: s.finnhub || prices.ready() }; } } catch {} }
+  await start(); mode = 'saved'; can = await native.status(); return { sec: true, finnhub: prices.ready(), live: can.sec, saved: index.made, count: index.list.length - world.length, away: world.length, lands: new Set(world.map(c => c.w)).size };
 }
 // exact ticker, exact name, then names that start with it, tickers that start with it, names that contain it
 export function search(list, q) {
   const w = plain(q), up = q.trim().toUpperCase(); if (!w) return [];
   const score = c => { const n = plain(c.name); return c.t === up ? 0 : n === w ? 1 : n.startsWith(w + ' ') ? 2 : n.startsWith(w) ? 3 : c.t.startsWith(up) ? 4 : (' ' + n).includes(' ' + w) ? 5 : 9; };
-  return list.map((c, i) => [score(c), i, c]).filter(x => x[0] < 9).sort((a, b) => a[0] - b[0] || a[1] - b[1]).slice(0, 7).map(x => ({ ...x[2], exact: x[0] < 2 }));
+  return list.map((c, i) => [score(c), i, c]).filter(x => x[0] < 9).sort((a, b) => a[0] - b[0] || (b[2].s || 0) - (a[2].s || 0) || a[1] - b[1]).slice(0, 7).map(x => ({ ...x[2], exact: x[0] < 2 }));
 }
 async function live(t) {
   let hit = index.list.find(c => c.t === t);
@@ -40,19 +46,21 @@ async function live(t) {
 // Peers by a wider net: the same industry in NYU Stern's grouping, closest in yearly sales, from the companies we have figures for.
 let groups = null;
 export function sameField(ind, list, t, n = 8) {
-  const g = ind.of[t], me = list.find(c => c.t === t); if (g == null || !(me?.s > 0)) return []; const far = c => Math.abs(Math.log(c.s / me.s));
-  return list.filter(c => c.t !== t && c.cik !== me.cik && c.s > 0 && ind.of[c.t] === g).sort((a, b) => far(a) - far(b)).slice(0, n).map(({ t, name, cik, s }) => ({ t, name, cik, sales: s, from: 'field', trade: ind.groups[g] }));
+  const at = c => ind.of[c.t] ?? c.g, me = list.find(c => c.t === t), g = me && at(me); if (g == null || !(me?.s > 0)) return []; const far = c => Math.abs(Math.log(c.s / me.s));
+  return list.filter(c => c.t !== t && c.cik !== me.cik && c.s > 0 && at(c) === g).sort((a, b) => far(a) - far(b)).slice(0, n).map(({ t, name, cik, s, w }) => ({ t, name, cik, sales: s, w, from: 'field', trade: ind.groups[g] }));
 }
 async function peers(t) {
-  const base = mode === 'live' ? await helper('peers', { t }).catch(() => ({ list: [] })) : (await company(t).catch(() => ({}))).peers || { list: [] };
-  try { index ??= await json('data/index.json'); groups ??= await json('data/industry.json'); const have = new Set(base.list.map(p => p.t)); return { ...base, list: [...base.list, ...sameField(groups, index.list, t).filter(p => !have.has(p.t))] }; } catch { return base; }
+  const base = mode === 'live' && !abroad(t) ? await helper('peers', { t }).catch(() => ({ list: [] })) : (await company(t).catch(() => ({}))).peers || { list: [] };
+  try { if (!index) await start(); groups ??= await json('data/industry.json'); const have = new Set(base.list.map(p => p.t)); return { ...base, list: [...base.list, ...sameField(groups, index.list, t).filter(p => !have.has(p.t))] }; } catch { return base; }
 }
 export async function lookup(what, q = {}) {
   if (what === 'status') return status();
+  if (what === 'quote' && homeOf(q.t)) throw new Error(`It trades in ${homeOf(q.t).city}, which the free price service doesn’t cover.`);
   if (what === 'quote' && prices.ready()) { const p = await prices.quote(q.t, q.again); return { price: p.price, src: { kind: 'finnhub', label: 'Finnhub', date: p.date, at: p.at, period: '', url: '', flag: '', note: '' } }; }
   if (what === 'quote' && !helped) throw new Error('Free prices can’t be shared with everyone, so this one needs you.');
   if (what === 'peers') return peers(q.t);
-  if (mode === 'live') return helper(what, q);
+  if (what === 'company' && abroad(q.t)) return company(q.t); // the live lookup can't read these yearly reports
+  if (mode === 'live' && !abroad(q.t)) return helper(what, q);
   if (what === 'search') return { list: search(index.list, q.q || '') };
   let why = 'This company isn’t in the free SEC set.'; if (what === 'company' && can.sec) { try { return await live(q.t); } catch (e) { why = e.message; } }
   const c = await company(q.t).catch(() => { throw new Error(why); });

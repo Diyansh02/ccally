@@ -13,9 +13,10 @@ Learn, build and practise comparable company analysis (CCA): working out what a 
 | Number | Source |
 |---|---|
 | Sales, EBITDA, EBIT, earnings, diluted shares, net debt | [SEC EDGAR](https://www.sec.gov/edgar), collected ahead of time for about 600 US companies. Each one links to its filing. |
+| The same six for companies from other countries | Their yearly reports to the SEC (forms 20-F and 40-F), read by `npm run world`. They report in full once a year, so their figures are for the last full year. Amounts are turned into dollars at one dated rate from the [European Central Bank](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html), or the [Federal Reserve](https://www.federalreserve.gov/releases/h10/current/) for Taiwan. Large European companies that don't report to the SEC, such as Airbus and L'Oréal, come from the yearly reports the law makes them publish as data, collected by XBRL International at [filings.xbrl.org](https://filings.xbrl.org). Germany isn't in that collection. Some companies elsewhere, such as Samsung and Nestlé, publish no free data, so you type those in. Where one US share stands for several ordinary shares, the count is in US shares. |
 | Peer ideas | Competitors named in the company's own 10-K, then the same SEC industry at a similar size, then the same wider industry in [NYU Stern's list](https://pages.stern.nyu.edu/~adamodar/New_Home_Page/datacurrent.html). |
 | Share price | Your own free Finnhub key, or typed by you. See below. |
-| Any other company | Typed by you, with a guide to where each number is. |
+| Any other company | Typed by you, in any main currency (`€341.5`, `900M JPY`, `4,210p`), with a guide to where each number is. |
 
 The figures are a saved copy, and the Build page shows its date. A number that can't be built for the latest report date is left blank. One with any doubt is marked "check", with the reason.
 
@@ -60,6 +61,7 @@ Without either, the app works from the saved figures and you type prices. It run
 | `npm run build` | Rebuilds `app.bundle.js`. Run it after every edit. |
 | `npm test` | Checks the maths, typed numbers, trading days, the SEC reader, the lessons, 6,000 practice tables and the public data. |
 | `SEC_CONTACT=you@example.com npm run data -- 600` | Collects the SEC figures again. |
+| `SEC_CONTACT=you@example.com npm run world -- 720` | Collects companies from other countries and the exchange rates. Run it after the line above. The European site is slow, so each run spends at most 20 minutes there and the next run carries on from that point. Reports already read are not fetched again. |
 | `npm run mac` | Builds the Mac app. |
 
 A GitHub Action can do that last step every weekday. It stays off until the repository has a secret named `SEC_CONTACT`.

@@ -23,6 +23,7 @@ jobs:
       - if: env.SEC_CONTACT != ''
         run: |
           npm run data -- 600
+          npm run world -- 720 || echo "World companies kept from last time."
           npm run build
           npm test
           git config user.name "github-actions[bot]"

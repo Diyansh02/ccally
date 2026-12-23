@@ -4,6 +4,7 @@ import { esc, big, draw } from './viz.js';
 import { lookup } from './lookup.js';
 import { prices, session, isFresh, nyTime } from './prices.js';
 import { findNumber, askKey, closeFind } from './find.js';
+import { readMoney, homeOf } from './world.js';
 import { exportXlsx, COL, HEADS, NOTES, STATE, sourceRows } from './xlsx.js';
 import { exportTemplatePdf } from './pdf-export.js';
 
@@ -16,7 +17,7 @@ const today = () => new Date().toLocaleDateString('en-CA'); // the reader's own 
 const usd = v => v < 0 ? 'below $0' : '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const say = (k, v) => k === 'price' ? usd(v) : k === 'shares' ? big(v).replace('$', '') + ' shares' : big(v);
 // A share price goes stale the moment the market has traded since. The stored source stays as it was; this only changes what we show.
-const srcOf = (c, k) => { const s = c.src[k] || {}; return k === 'price' && has(c.v.price) && (s.kind === 'you' || s.kind === 'finnhub') && !isFresh(s.date) ? { ...s, flag: 'check', stale: true, note: `The market has traded since then. ${prices.ready() && c.t ? 'Refresh it.' : 'Look it up again.'}` } : s; };
+const srcOf = (c, k) => { const s = c.src[k] || {}; return k === 'price' && has(c.v.price) && (s.kind === 'you' || s.kind === 'finnhub') && !isFresh(s.date) ? { ...s, flag: 'check', stale: true, note: `The market has traded since then. ${prices.ready() && c.t && !homeOf(c.t) ? 'Refresh it.' : 'Look it up again.'}` } : s; };
 
 const SHEETS = [
   { id: 'company', name: 'Company' }, { id: 'peers', name: 'Peers' },
@@ -77,7 +78,7 @@ export function renderBuild(view, ctx) {
     busy.add(c.id); refresh();
     const live = () => cos.find(x => x.id === c.id), one = async (what, ok, keys) => { try { const r = await get(what, { t: c.t }), n = live(); if (n) ok(n, r); } catch (e) { const n = live(); if (n) keys.forEach(k => { if (!has(n.v[k]) && n.src[k]?.kind !== 'you') n.src[k] = missing(k, `${e.message} Type it in and I’ll carry on.`); }); } save(); if (!gone) refresh(); };
     await Promise.all([
-      one('company', (n, r) => { INPUTS.slice(1).forEach(k => put(n, k, r.v[k], r.src[k])); n.cik = r.cik; }, INPUTS.slice(1)),
+      one('company', (n, r) => { INPUTS.slice(1).forEach(k => put(n, k, r.v[k], r.src[k])); n.cik = r.cik; n.cur = r.cur; n.ratio = r.ratio; n.yearTo = r.where ? r.end : ''; }, INPUTS.slice(1)),
       one('quote', (n, r) => put(n, 'price', r.price, r.src), ['price']),
     ]);
     busy.delete(c.id); if (gone) return; refresh();
@@ -86,7 +87,7 @@ export function renderBuild(view, ctx) {
   }
   // Prices again for everyone with a ticker, except ones typed since the market last opened. Sample rows stay as printed.
   async function freshen(again, only) {
-    if (!prices.ready() || gone) return; const list = cos.filter(c => c.t && !busy.has(c.id) && (only ? c.id === only : c.src.price?.kind !== 'sample' && !(c.src.price?.kind === 'you' && isFresh(c.src.price.date)))); if (!list.length) return; let bad = '';
+    if (!prices.ready() || gone) return; const list = cos.filter(c => c.t && !homeOf(c.t) && !busy.has(c.id) && (only ? c.id === only : c.src.price?.kind !== 'sample' && !(c.src.price?.kind === 'you' && isFresh(c.src.price.date)))); if (!list.length) return; let bad = '';
     list.forEach(c => busy.add(c.id)); refresh();
     await Promise.all(list.map(async c => { try { const r = await get('quote', { t: c.t, again }), n = cos.find(x => x.id === c.id); if (n) { n.v.price = r.price; n.src.price = r.src; } } catch (e) { bad = e.message; } finally { busy.delete(c.id); } }));
     save(); if (gone) return; refresh(); if (bad && again) toast(bad);
@@ -94,10 +95,10 @@ export function renderBuild(view, ctx) {
   const keyed = () => { api = { ...(api || {}), finnhub: prices.ready() }; if (gone) return; if (sheet < 2) build(); else refresh(); if (prices.ready()) { guide.react('excited'); freshen(true); } };
   function find(td = sel) { // where this number lives, and a box to put it in
     if (!td) return; if (editing) finish(true); const k = td.dataset.k, i = Number(td.dataset.i), id = cos[i]?.id, c = cos[i]; if (!c) return;
-    findNumber({ k, t: c.t, name: short(c.name), label: LABEL[k], was: c.v[k], money: k !== 'price', parse: raw => read(k, raw), say: v => say(k, v), auto: k === 'price' && c.t && !prices.ready() ? keyed : null, back: () => { if (!gone) grid.querySelector(`td[data-k="${k}"][data-i="${i}"]`)?.focus({ preventScroll: true }); },
-      use: (v, site) => { const n = cos.find(x => x.id === id); if (!n || gone) return; snap(); n.v[k] = v; n.src[k] = typedBy(k, site); save(); refresh(); guide.react('happy'); } });
+    findNumber({ k, t: c.t, name: short(c.name), label: LABEL[k], was: c.v[k], money: k !== 'price', paid: k !== 'shares', cur: c.cur, ratio: c.ratio, parse: raw => read(k, raw), say: v => say(k, v), auto: k === 'price' && c.t && !homeOf(c.t) && !prices.ready() ? keyed : null, back: () => { if (!gone) grid.querySelector(`td[data-k="${k}"][data-i="${i}"]`)?.focus({ preventScroll: true }); },
+      use: (v, site, raw) => { const n = cos.find(x => x.id === id); if (!n || gone) return; snap(); n.v[k] = v; n.src[k] = typedBy(k, site, raw); save(); refresh(); guide.react('happy'); } });
   }
-  const typedBy = (k, site) => ({ kind: 'you', label: site ? `Typed by you, from ${site}` : 'Typed by you', date: k === 'price' ? session() : today(), flag: '', note: '' });
+  const typedBy = (k, site, raw) => ({ kind: 'you', label: site ? `Typed by you, from ${site}` : 'Typed by you', date: k === 'price' ? session() : today(), flag: '', note: (k !== 'shares' && raw && readMoney(raw)?.note) || '' });
   async function side() { // peer ideas and news, only for a company we can look up
     const c = cos[0]; if (!c?.t || !canFind()) return; const id = c.id;
     const mine = () => !gone && cos[0]?.id === id;
@@ -133,7 +134,7 @@ export function renderBuild(view, ctx) {
 
   function finder() {
     const first = sheet === 0, c = cos[0];
-    const off = api === false ? 'Lookups are off, because this page was opened as a file. Type any name and fill in the numbers yourself.' : api?.live ? `Company figures come live from the SEC. ${api.finnhub ? 'Prices come from your Finnhub key.' : 'Share prices need you.'}` : api?.saved ? `${api.count.toLocaleString('en-US')} US companies fill in from their SEC reports, collected ${api.saved}. ${api.finnhub ? 'Share prices fill in from your Finnhub key.' : 'Share prices need you.'} For any other company, I’ll show you where to look.` : api && !api.finnhub ? 'Company figures fill in from the SEC. Share prices need you.' : '';
+    const off = api === false ? 'Lookups are off, because this page was opened as a file. Type any name and fill in the numbers yourself.' : api?.live ? `Company figures come live from the SEC. ${api.finnhub ? 'Prices come from your Finnhub key.' : 'Share prices need you.'}` : api?.saved ? `${api.count.toLocaleString('en-US')} US companies${api.away ? ` and ${api.away.toLocaleString('en-US')} from ${api.lands} other places` : ''} fill in from their official reports, collected ${api.saved}. ${api.finnhub ? 'Share prices fill in from your Finnhub key.' : 'Share prices need you.'} For any other company, I’ll show you where to look, in any currency.` : api && !api.finnhub ? 'Company figures fill in from the SEC. Share prices need you.' : '';
     grid.innerHTML = `<div class="finder">
       ${first ? (c ? `<div class="pick"><p class="big">${esc(c.name)}${c.t ? ` <span>${esc(c.t)}</span>` : ''}</p><p id="tally"></p></div>` : '<p class="big">Which company do you want to value?</p>') : `<ul class="crew">${cos.slice(1).map((p, i) => `<li data-id="${p.id}"><b>${esc(p.name)}</b><span>${esc(p.t)}</span><i data-got="${i + 1}"></i><button type="button" data-drop="${i + 1}" aria-label="Remove ${esc(p.name)}">Remove</button></li>`).join('') || '<li class="none">No peers yet. Four or five good ones are plenty.</li>'}</ul>`}
       <label class="find"><span>${first ? (c ? 'Change the company' : 'Name or ticker') : 'Add a peer'}</span><input id="q" type="text" autocomplete="off" spellcheck="false" maxlength="60" placeholder="${first ? 'Credo or CRDO' : 'Name or ticker'}" aria-describedby="off"></label>
@@ -149,7 +150,7 @@ export function renderBuild(view, ctx) {
     if (none) return '<p class="off">I couldn’t find any likely peers for this one. Name some yourself, and check its yearly report for who it competes with.</p>'; if (!ideas) return cos[0]?.t && canFind() ? '<p class="off" role="status">Looking for likely peers…</p>' : '';
     const r = ideas.find(p => p.from === 'report'), z = ideas.find(p => p.from === 'size'), w = ideas.find(p => p.from === 'field'), G = [['finnhub', 'Listed as similar by Finnhub'], ['report', r && `Named as competitors in <a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${esc(short(cos[0].name))}’s yearly report</a>, filed ${esc(r.date)}`], ['size', z && `Same SEC industry${z.trade ? ` (${esc(z.trade.toLowerCase())})` : ''}, closest in yearly sales`], ['field', w && `Same wider industry (${esc(w.trade)}) in <a href="https://pages.stern.nyu.edu/~adamodar/New_Home_Page/datacurrent.html" target="_blank" rel="noopener noreferrer">NYU Stern’s list</a>, closest in yearly sales`]];
     const left = ideas.filter(p => !cos.some(x => x.t === p.t)); if (!left.length) return '';
-    return `<div class="ideas"><p><b>Ideas to check.</b> Press one to add it, if you’d defend the choice.</p>${cos.length === 1 && left.length > 1 ? `<div><button type="button" class="five" data-five>Add the first ${['', '', 'two', 'three', 'four', 'five'][Math.min(5, left.length)]} for me</button></div>` : ''}${G.map(([k, say]) => { const l = left.filter(p => p.from === k); return l.length ? `<p>${say}</p><div>${l.map(p => `<button type="button" data-idea="${esc(p.t)}">${esc(short(p.name))}</button>`).join('')}</div>` : ''; }).join('')}</div>`;
+    return `<div class="ideas"><p><b>Ideas to check.</b> Press one to add it, if you’d defend the choice.</p>${cos.length === 1 && left.length > 1 ? `<div><button type="button" class="five" data-five>Add the first ${['', '', 'two', 'three', 'four', 'five'][Math.min(5, left.length)]} for me</button></div>` : ''}${G.map(([k, say]) => { const l = left.filter(p => p.from === k); return l.length ? `<p>${say}</p><div>${l.map(p => `<button type="button" data-idea="${esc(p.t)}">${esc(short(p.name))}${p.w ? `, ${esc(p.w)}` : ''}</button>`).join('')}</div>` : ''; }).join('')}</div>`;
   }
   const ranked = () => ['report', 'finnhub', 'size', 'field'].flatMap(f => (ideas || []).filter(p => p.from === f)).filter((p, i, a) => a.findIndex(q => q.t === p.t) === i && !cos.some(x => x.t === p.t));
   function five() { // a starting set in one press: named rivals first, then the closest in size. The reader still judges them.
@@ -169,7 +170,7 @@ export function renderBuild(view, ctx) {
   }
   function hits() {
     const w = typed.trim(), el = $('hits'); if (!el) return;
-    el.innerHTML = found.map((h, i) => `<li><button type="button" data-hit="${i}"><b>${esc(h.name)}</b><span>${esc(h.t)}</span></button></li>`).join('') + (w ? `<li><button type="button" data-own><b>Use “${esc(w)}”</b><span>type the numbers myself</span></button></li>` : '');
+    el.innerHTML = found.map((h, i) => `<li><button type="button" data-hit="${i}"><b>${esc(h.name)}</b><span>${esc(h.t)}${h.w ? `, ${esc(h.w)}` : ''}</span></button></li>`).join('') + (w ? `<li><button type="button" data-own><b>Use “${esc(w)}”</b><span>type the numbers myself</span></button></li>` : '');
   }
 
   const KEYS = Object.keys(COL);
@@ -197,9 +198,10 @@ export function renderBuild(view, ctx) {
   function stamp() {
     const p = $('stamp'), real = cos.filter(c => c.src.price?.kind !== 'sample'); p.hidden = sheet < 2 || !real.length; if (p.hidden) return;
     const have = real.filter(c => has(c.v.price)), old = have.filter(c => srcOf(c, 'price').stale).length, at = Math.min(...have.filter(c => c.src.price.kind === 'finnhub' && c.src.price.at).map(c => c.src.price.at)), looking = real.some(c => busy.has(c.id));
-    const say1 = api?.saved && !api.live ? `Company figures come from SEC reports, collected ${api.saved}.` : api?.sec ? 'Company figures come live from the SEC.' : '';
+    const say1 = api?.saved && !api.live ? `Company figures come from official reports, collected ${api.saved}.` : api?.sec ? 'Company figures come live from the SEC.' : '';
     const say2 = looking ? 'Checking prices…' : !have.length ? 'No share prices yet.' : old ? `${old === 1 ? 'One share price is' : `${old} share prices are`} older than the last trading day, ${session()}.` : `${have.length < real.length ? 'The share prices you have' : 'All share prices'} are from the latest trading day${isFinite(at) ? `. The oldest is from ${nyTime(new Date(at))}` : `, ${session()}`}.`;
-    const words = `${say1} ${say2} `.trimStart(), label = prices.ready() ? 'Refresh prices' : 'Fill in prices for me'; if (p.dataset.now === words + label) return; p.dataset.now = words + label; const b = document.createElement('button'); b.type = 'button'; b.className = 'link'; b.textContent = label; b.disabled = looking; b.onclick = () => prices.ready() ? freshen(true) : askKey(keyed); p.replaceChildren(words, ...(real.some(c => c.t) ? [b] : []));
+    const late = real.filter(c => c.yearTo), say3 = late.length ? `${late.length === 1 ? `${short(late[0].name)} reports` : `${late.length} companies here report`} in full once a year, so ${late.length === 1 ? 'its figures are' : 'theirs are'} for the last full year${late.length === 1 ? `, to ${late[0].yearTo}` : `. The oldest ended on ${late.map(c => c.yearTo).sort()[0]}`}.` : '';
+    const words = [say1, say3, say2, ''].filter((x, n) => x || n === 3).join(' '), label = prices.ready() ? 'Refresh prices' : 'Fill in prices for me'; if (p.dataset.now === words + label) return; p.dataset.now = words + label; const b = document.createElement('button'); b.type = 'button'; b.className = 'link'; b.textContent = label; b.disabled = looking; b.onclick = () => prices.ready() ? freshen(true) : askKey(keyed); p.replaceChildren(words, ...(real.some(c => c.t && !homeOf(c.t)) ? [b] : []));
   }
   function picture(t, i, k) {
     const s = sh(), pic = $('pic'), cap = $('cap'); if (s.id === 'table') return;
@@ -212,7 +214,7 @@ export function renderBuild(view, ctx) {
     if (!sel) return; const c = cos[sel.dataset.i], k = sel.dataset.k, fx = $('fx'), mine = INPUTS.includes(k), s = srcOf(c, k), t = solveTable(cos), v = mine ? c.v[k] : t.rows[sel.dataset.i][k]; $('ref').textContent = COL[k] + (TOP + Number(sel.dataset.i));
     if (!mine) { const need = v == null && FROM[k].find(n => (INPUTS.includes(n) ? c.v[n] : t.rows[sel.dataset.i][n]) == null); fx.innerHTML = `<p><b>${LABEL[k]}</b> ${v === NM ? `NM, not meaningful: ${LABEL[FROM[k][1]]} is ${c.v[FROM[k][1]] < 0 ? 'below zero' : 'zero'}.` : need ? `Waiting for ${LABEL[need]}.` : WORDS[k]}</p>`; $('parts').hidden = true; return; }
     const where = [s.label, s.period, s.date && (s.kind === 'sec' ? 'filed ' : '') + s.date].filter(Boolean).join(', ');
-    fx.innerHTML = `<p><b>${LABEL[k]}</b> ${where && has(v) ? (s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(where)}</a>` : esc(where)) + '. ' : has(v) ? '' : HINT[k] + ' '}${s.note ? `<span class="${s.flag || ''}">${esc(s.note)}</span>` : has(v) && !where ? HINT[k] : ''}</p>${has(v) && s.flag === 'check' && !s.stale ? '<button type="button" class="okay" data-do="okay">Looks right</button>' : ''}${s.kind === 'sample' ? '' : k === 'price' && c.t && prices.ready() ? '<button type="button" class="okay soft" data-do="again">Refresh</button>' : `<button type="button" class="okay ${has(v) && !s.stale ? 'soft' : ''}" data-do="find">${has(v) && !s.stale ? 'Double-check' : 'Show me where'}</button>`}`;
+    fx.innerHTML = `<p><b>${LABEL[k]}</b> ${where && has(v) ? (s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(where)}</a>` : esc(where)) + '. ' : has(v) ? '' : HINT[k] + ' '}${s.note ? `<span class="${s.flag || ''}">${esc(s.note)}</span>` : has(v) && !where ? HINT[k] : ''}</p>${has(v) && s.flag === 'check' && !s.stale ? '<button type="button" class="okay" data-do="okay">Looks right</button>' : ''}${s.kind === 'sample' ? '' : k === 'price' && c.t && !homeOf(c.t) && prices.ready() ? '<button type="button" class="okay soft" data-do="again">Refresh</button>' : `<button type="button" class="okay ${has(v) && !s.stale ? 'soft' : ''}" data-do="find">${has(v) && !s.stale ? 'Double-check' : 'Show me where'}</button>`}`;
     const P = $('parts'), list = s.parts || []; P.hidden = list.length < 2; if (P.hidden) return; const id = c.id + k; if (P.dataset.id === id + v) return; P.dataset.id = id + v;
     P.innerHTML = `<details${openParts ? ' open' : ''}><summary>How this number was built</summary><table>${list.map(p => `<tr><td>${esc((p.of ? p.of + ': ' : '') + p.label)}</td><td>${p.start ? esc(p.start) + ' to ' : ''}${esc(p.end)}</td><td><a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.form)}</a></td><td>${show(k, p.v)}</td></tr>`).join('')}</table></details>`; P.firstChild.ontoggle = e => { openParts = e.target.open; };
   }
@@ -230,11 +232,11 @@ export function renderBuild(view, ctx) {
     (FROM[td.dataset.k] || []).forEach(k => grid.querySelector(`td[data-k="${k}"][data-i="${td.dataset.i}"]`)?.classList.add('src')); if (focus) td.focus(); refresh();
   }
   const lo = { price: 0, shares: 0, sales: 0 };
-  const read = (k, raw) => { const v = parseNum(raw, k !== 'price'); return isFinite(v) && Math.abs(v) < 1e9 && (lo[k] == null || v >= 0) && !(v === 0 && (k === 'price' || k === 'shares')) ? v : undefined; };
+  const read = (k, raw) => { const m = k === 'shares' ? { text: raw, rate: 1 } : readMoney(raw), v = m ? parseNum(m.text, k !== 'price') * m.rate : NaN; return isFinite(v) && Math.abs(v) < 1e9 && (lo[k] == null || v >= 0) && !(v === 0 && (k === 'price' || k === 'shares')) ? v : undefined; };
   function edit(start) {
     if (editing || !sel?.classList.contains('in')) return; const c = cos[sel.dataset.i], k = sel.dataset.k; editing = true; snap(); const before = JSON.stringify([c.v[k], c.src[k]]);
     sel.innerHTML = '<input autocomplete="off" spellcheck="false" inputmode="text">'; const inp = sel.firstChild; inp.setAttribute('aria-label', `${LABEL[k]}, ${c.name}`); inp.value = start ?? (has(c.v[k]) ? String(+c.v[k].toFixed(4)) : ''); inp.before_ = before; inp.start = start == null ? inp.value : null; inp.focus(); if (start == null) inp.select();
-    inp.oninput = () => { const v = read(k, inp.value); inp.classList.toggle('no', v === undefined && !!inp.value.trim()); if (v !== undefined) { c.v[k] = v; c.src[k] = typedBy(k); save(); refresh(); } };
+    inp.oninput = () => { const v = read(k, inp.value); inp.classList.toggle('no', v === undefined && !!inp.value.trim()); if (v !== undefined) { c.v[k] = v; c.src[k] = typedBy(k, '', inp.value); save(); refresh(); } };
     inp.onblur = () => editing && finish(true); if (start != null) inp.oninput();
   }
   function finish(keep) {
@@ -252,7 +254,7 @@ export function renderBuild(view, ctx) {
     if (editing) { if (e.key === 'Enter') { e.preventDefault(); finish(true); step(e.shiftKey ? -1 : 1) || sel.focus(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); sel.focus(); } else if (e.key === 'Tab') { finish(true); if (step(e.shiftKey ? -1 : 1)) e.preventDefault(); } return; }
     const A = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
     if (A) { e.preventDefault(); const ks = sh().cols, k = ks[ks.indexOf(sel.dataset.k) + A[1]], i = Number(sel.dataset.i) + A[0]; select(grid.querySelector(`td[data-k="${k}"][data-i="${i}"]`)); }
-    else if (e.key === 'Enter' || e.key === 'F2') { e.preventDefault(); edit(); } else if ((e.key === 'Backspace' || e.key === 'Delete') && sel.classList.contains('in')) { e.preventDefault(); edit(''); } else if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key.length === 1 && /[\d$.(=\-]/.test(e.key) && sel.classList.contains('in')) { e.preventDefault(); edit(e.key); }
+    else if (e.key === 'Enter' || e.key === 'F2') { e.preventDefault(); edit(); } else if ((e.key === 'Backspace' || e.key === 'Delete') && sel.classList.contains('in')) { e.preventDefault(); edit(''); } else if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key.length === 1 && /[\d$€£¥₹₩.(=\-]/.test(e.key) && sel.classList.contains('in')) { e.preventDefault(); edit(e.key); }
   });
   const keys = e => { if ((e.metaKey || e.ctrlKey) && e.key === 'z' && !editing && undo.length && !e.target.matches?.('input')) { e.preventDefault(); cos = JSON.parse(undo.pop()); save(); if (!cos.length) sheet = 0; build(); refresh(); } };
   addEventListener('keydown', keys); ctx.onLeave(() => removeEventListener('keydown', keys));

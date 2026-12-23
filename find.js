@@ -3,10 +3,11 @@
 import { esc } from './viz.js';
 import { native } from './native.js';
 import { prices, nyTime } from './prices.js';
+import { homeOf } from './world.js';
 
 const dash = t => encodeURIComponent(t.replace(/\./g, '-')), dot = t => encodeURIComponent(t.replace(/-/g, '.'));
 const SITES = {
-  yahoo: ['Yahoo Finance', (t, p) => t ? `https://finance.yahoo.com/quote/${dash(t)}/${p}` : 'https://finance.yahoo.com/'],
+  yahoo: ['Yahoo Finance', (t, p) => t ? `https://finance.yahoo.com/quote/${homeOf(t) ? encodeURIComponent(t) : dash(t)}/${p}` : 'https://finance.yahoo.com/'],
   finviz: ['Finviz', t => t ? `https://finviz.com/quote.ashx?t=${dash(t)}` : 'https://finviz.com/'],
   tv: ['TradingView', (t, p) => t ? `https://www.tradingview.com/symbols/${dot(t)}/${p}` : 'https://www.tradingview.com/'],
   gov: ['US Treasury', () => 'https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve', 1],
@@ -55,19 +56,30 @@ function dialog(html, name) {
 }
 const out = (url, text, cls = '') => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" class="${cls}">${text}</a>`;
 
-// o: k which number, t ticker, name, label, was the number there now, parse(text) -> number or undefined, say(number) -> words, money: counted in $ or shares, millions, use(number, site), auto: offer prices by themselves, back: focus after
+// What to do when a site shows another currency, or counts another kind of share.
+const abroad = o => {
+  const h = homeOf(o.t); if (h && o.k === 'price') return `<p class="fd-fine">${h.cur === 'GBP' ? 'This company trades in London, where prices are in pence. Type a p after the number, such as 1,234p, and I’ll turn it into dollars.' : `This company trades in ${h.city}, in ${h.cur}. Type the currency after the price, such as 175.2 ${h.cur}, and I’ll turn it into dollars.`}</p>`;
+  const say = o.k === 'shares' && o.ratio && o.ratio !== 1 ? `One US share of this company stands for ${Number(o.ratio.toFixed(4))} ordinary shares, and these sites count ordinary ones. Divide by ${Number(o.ratio.toFixed(4))}: you can type the sum, such as =5,000M/${Number(o.ratio.toFixed(4))}.`
+    : o.k === 'price' && o.ratio && o.ratio !== 1 ? 'Use the US price, in dollars. The price on its home exchange is for a different kind of share.'
+    : !o.paid ? '' : o.cur && o.cur !== 'USD' && o.k !== 'price' ? `This company reports in ${o.cur}, and these sites usually show ${o.cur} too. Type the currency after the number, such as 900M ${o.cur}, and I’ll turn it into dollars.`
+    : 'Not in dollars? Type the currency too, such as 341.5 EUR, £42 or 4,210p. I’ll turn it into dollars.';
+  return say ? `<p class="fd-fine">${esc(say)}</p>` : '';
+};
+// o: cur the currency its reports use, when that isn't dollars; ratio how many ordinary shares one US share stands for; paid: an amount of money.
+// k which number, t ticker, name, label, was the number there now, parse(text) -> number or undefined, say(number) -> words, money: counted in $ or shares, millions, use(number, site), auto: offer prices by themselves, back: focus after
 export function findNumber(o) {
-  const [means, all] = WHERE[o.k], T = o.t || ''; let at = Math.max(0, all.findIndex(x => x.site === liked));
+  const [means, every] = WHERE[o.k], home = homeOf(o.t), all = home ? every.filter(x => x.site !== 'finviz') : every, full = o.t || ''; // Finviz has US shares only
+  let at = Math.max(0, all.findIndex(x => x.site === liked));
   const q = s => box.querySelector(s);
   dialog(`<p class="fd-means">${esc(means)}</p>
     ${o.auto ? '<p class="fd-auto"><button type="button" class="btn quiet" id="fd-auto">Fill in prices for me</button><span>Free. Takes about a minute, once.</span></p>' : ''}
     ${all.length > 1 ? `<div class="fd-sites" role="group" aria-label="Where to look">${all.map((x, i) => `<button type="button" data-i="${i}">${SITES[x.site][0]}</button>`).join('')}</div>` : ''}<div id="fd-steps"></div>
-    <form id="fd-form"><label for="fd-in">${all.length ? 'Type or paste what it says' : 'Your number'}</label><div><input id="fd-in" autocomplete="off" spellcheck="false" inputmode="text" maxlength="60"><button class="btn" disabled>Use it</button></div><p id="fd-say" role="status"></p></form>`, `${esc(o.label)}${o.name ? ` <span>${esc(o.name)}</span>` : ''}`);
+    <form id="fd-form"><label for="fd-in">${all.length ? 'Type or paste what it says' : 'Your number'}</label><div><input id="fd-in" autocomplete="off" spellcheck="false" inputmode="text" maxlength="60"><button class="btn" disabled>Use it</button></div><p id="fd-say" role="status"></p>${abroad(o)}</form>`, `${esc(o.label)}${o.name ? ` <span>${esc(o.name)}</span>` : ''}`);
   const inp = q('#fd-in'), go = q('#fd-form .btn'), say = q('#fd-say');
   // A plain number copied from a page that counts in thousands gets its K here, so nobody has to know.
   const value = () => { const raw = inp.value.trim(); return raw ? o.parse(all[at]?.k && /^[\s$(\-−\u202a-\u202e]*[\d,]+[\s)\u202a-\u202e]*$/.test(raw) ? raw.replace(/([\d,]+)/, '$1K') : raw) : undefined; };
   const steps = () => {
-    const x = all[at]; if (!x) return; const [site, url, general] = SITES[x.site];
+    const x = all[at]; if (!x) return; const T = home && x.site !== 'yahoo' ? '' : full; const [site, url, general] = SITES[x.site];
     box.querySelectorAll('[data-i]').forEach((b, i) => b.setAttribute('aria-pressed', i === at));
     q('#fd-steps').innerHTML = `<ol><li>${out(url(T, x.page), `Open ${T && !general ? esc(T) + ' on ' : ''}${site}`, 'btn')}<span>${T || general ? `It opens in a new tab, on ${x.where}.` : `Search for ${esc(o.name || 'the company')} there, then go to ${x.where}.`}</span></li><li>Look for this line:<div class="fd-line"><b>${esc(x.line)}</b>${x.eg ? `<i>${esc(x.eg)}</i>` : '<i>the number</i>'}</div>${x.eg ? '<span>The number shown is Apple’s in December 2026, so you know what to expect.</span>' : ''}${x.note ? `<span>${x.eg ? ' ' : ''}${esc(x.note)}</span>` : ''}</li></ol>`; check();
   };
@@ -76,7 +88,7 @@ export function findNumber(o) {
     say.className = off ? 'warn' : ''; say.textContent = !raw ? '' : v === undefined ? 'I can’t read that as this kind of number yet.' : `That’s ${o.say(v)}.${off ? ` It was ${o.say(o.was)}, so check you have the right line${o.money ? ' and the right letter: K, M, B or T' : ''}.` : ''}`;
   };
   box.querySelectorAll('[data-i]').forEach(b => { b.onclick = () => { at = Number(b.dataset.i); liked = all[at].site; steps(); }; });
-  inp.oninput = check; q('#fd-form').onsubmit = e => { e.preventDefault(); const v = value(); if (v === undefined) return; box.close(); o.use(v, all[at] ? SITES[all[at].site][0] : ''); };
+  inp.oninput = check; q('#fd-form').onsubmit = e => { e.preventDefault(); const v = value(); if (v === undefined) return; box.close(); o.use(v, all[at] ? SITES[all[at].site][0] : '', inp.value.trim()); };
   if (o.auto) q('#fd-auto').onclick = () => askKey(o.auto, o.back);
   box.onclose = () => o.back?.(); steps(); (matchMedia('(pointer: fine)').matches ? inp : q('#fd-title')).focus();
 }
@@ -88,7 +100,7 @@ export function askKey(done, back) {
     dialog(`<p class="fd-means">The Mac app keeps your key in the Mac’s own Keychain. Add it in Data Settings, and prices fill in by themselves.</p><ol><li>${out('https://finnhub.io/register', 'Get a free key', 'btn')}<span>Sign up at Finnhub, then copy the long code called API key.</span></li><li><button type="button" class="btn quiet" id="fd-set">Open Data Settings</button><span>Paste it there and press Save.</span></li></ol><p class="fd-fine">Finnhub’s free plan is for personal use, so don’t republish its prices.</p>`, 'Today’s prices, by themselves');
     q('#fd-set').onclick = () => { box.close(); native.settings().catch(() => {}); }; box.onclose = () => back?.(); return;
   }
-  dialog(`<p class="fd-means">Finnhub is a price service. It gives each person a free key, which is like a library card for its prices. You do this once.</p>
+  dialog(`<p class="fd-means">Finnhub is a price service. It gives each person a free key, which is like a library card for its prices. It covers every company that trades in the US, including ones from other countries such as Toyota and SAP. You do this once.</p>
     <ol><li>${out('https://finnhub.io/register', 'Get a free key', 'btn')}<span>Opens Finnhub in a new tab. Sign up there, or sign in.</span></li><li>Copy the long code called <b>API key</b> from its Dashboard page.</li>
     <li><form id="fd-form"><label for="fd-in">Paste it here</label><div><input id="fd-in" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="300"><button class="btn">Check it</button></div><p id="fd-say" role="status">${have ? 'A key is saved in this browser and working. Paste a new one to replace it.' : ''}</p></form></li></ol>
     <p class="fd-fine">Your key is saved in this browser only, and is sent to Finnhub and nobody else. The free plan is for personal use, so don’t republish its prices.${have ? ' <button type="button" id="fd-forget">Forget my key</button>' : ''}</p>`, 'Today’s prices, by themselves');

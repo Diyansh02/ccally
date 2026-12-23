@@ -2,6 +2,7 @@
 import { exportTemplatePdf } from './pdf-export.js';
 import { COLORS, hasWebGL, markSvg } from './kit.js';
 import { createScene } from './scene.js';
+import { quoteLine } from './quotes.js';
 import { createGuide } from './guide.js';
 import { renderLearn, SPEEDS } from './learn.js';
 import { renderBuild } from './build.js';
@@ -33,6 +34,7 @@ const DESK = [['build', 'Build a CCA'], ['learn', 'Learn a CCA']];
 const colorOf = k => k === 'build' ? COLORS.berry : speedColor();
 function renderDesk() {
   view.innerHTML = `<h1 class="sr">CCAlly</h1><ul class="shelf">${DESK.map(([k, t]) => `<li><a href="#${k}" data-k="${k}">${t}</a><div data-folder-slot="${k}">${scene ? '' : `<a class="flat" href="#${k}" tabindex="-1" aria-hidden="true" style="--c:${colorOf(k)}"></a>`}</div></li>`).join('')}</ul><a class="slip" href="#fix">${markSvg(COLORS.hair, '#FFFDF8', '#1B1A17')}<span>${fixLine(store)}</span></a>`;
+  view.querySelector('.slip').before(quoteLine());
   const links = [...view.querySelectorAll('a[data-k]')], mark = i => { view.querySelector('.shelf').dataset.hot = i >= 0 ? '1' : ''; links.forEach((a, j) => a.classList.toggle('on', i === j)); };
   links.forEach((a, i) => {
     const on = () => { scene?.setHover(i); mark(i); }, off = () => { scene?.setHover(-1); mark(-1); };
