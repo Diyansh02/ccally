@@ -32,5 +32,5 @@ for (const { c } of done) { // suggest companies we can fill in before ones the 
   c.peers.list = c.peers.list.map((p, i) => [have.has(p.t) ? 0 : 1, i, p]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]);
   fs.writeFileSync(path.join(out, 'c', `${c.t}.json`), JSON.stringify(c));
 }
-fs.writeFileSync(path.join(out, 'index.json'), JSON.stringify({ made: new Date().toISOString().slice(0, 10), from: 'SEC EDGAR', list: done.map(({ c }) => ({ t: c.t, name: c.name, cik: c.cik })) }));
+fs.writeFileSync(path.join(out, 'index.json'), JSON.stringify({ made: new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }), from: 'SEC EDGAR', list: done.map(({ c }) => ({ t: c.t, name: c.name, cik: c.cik, s: Math.round(c.v.sales ?? 0) || null })) }));
 console.log(`Wrote ${done.length} companies. ${failed} failed.`); process.exit(0);

@@ -85,7 +85,7 @@ export const API = {
     return { list: got.data.map((c, i) => [score(c), i, c]).filter(x => x[0] < 9).sort((a, b) => a[0] - b[0] || a[1] - b[1]).slice(0, 7).map(x => ({ ...x[2], exact: x[0] < 2 })), saved: got.saved ? iso(got.at) : '' };
   },
   async company({ t = '' }) {
-    const c = await byTicker(t.toUpperCase()), got = await keep('facts8-' + c.cik, 720, async () => { const f = await sec(`https://data.sec.gov/api/xbrl/companyfacts/CIK${pad(c.cik)}.json`), last = latest(f); return fromFacts(f, undefined, last ? await pages(c.cik, last) : {}); });
+    const c = await byTicker(t.toUpperCase()), got = await keep('facts9-' + c.cik, 720, async () => { const f = await sec(`https://data.sec.gov/api/xbrl/companyfacts/CIK${pad(c.cik)}.json`), last = latest(f); return fromFacts(f, undefined, last ? await pages(c.cik, last) : {}); });
     if (got.saved) for (const s of Object.values(got.data.src)) { s.flag ||= 'check'; s.note = `Saved copy from ${iso(got.at)}, because the live lookup failed. ${s.note || ''}`.trim(); }
     return { ...c, ...got.data };
   },

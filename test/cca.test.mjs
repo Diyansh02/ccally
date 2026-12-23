@@ -22,3 +22,14 @@ assert.deepEqual(torn.map(x => x[0]), ['Broadcom']);
 assert.equal(solveRow({ price: 10, shares: 5, netDebt: 0, sales: 0, ebitda: -1, ebit: null, earn: 5 }).evSales, NM); assert.equal(solveRow({ price: 10, shares: 5, netDebt: 0, ebit: null }).evEbit, null);
 assert.deepEqual([fileBase({ t: 'crdo' }), fileBase({ name: 'Acme / Sons' }), fileBase({ t: 'BRK.B' }), fileBase({})], ['CRDO_CCAlly', 'ACME_SONS_CCAlly', 'BRK.B_CCAlly', 'COMPANY_CCAlly']);
 assert.deepEqual(['1,200', '$45', '(300)', '=2*(3+4)', '-5', ''].map(parseNum).slice(0, 5), [1200, 45, -300, 14, -5]); assert.ok(Number.isNaN(parseNum('abc')) && Number.isNaN(parseNum('')));
+// numbers as other sites print them, the price range, and which day a price belongs to
+{
+  const { parseNum, implied, median } = await import('../cca.js'), { session, isFresh } = await import('../prices.js'), as = (raw, want, scaled = true) => assert.ok(Object.is(parseNum(raw, scaled), want) || Math.abs(parseNum(raw, scaled) - want) < 1e-6, `${raw} read as ${parseNum(raw, scaled)}`);
+  as('478.83B', 478830); as('4.78T', 4780000); as('900M', 900); as('14,720,306K', 14720.306); as('\u202a\u202a−220.93 B\u202c\u202c', -220930); as('(764.3M)', -764.3); as('478,834', 478834); as('=(171.49B-158.06B)/478.83B', 13.43 / 478.83); as('$341.54', 341.54, false); as('341B', NaN, false); as('12Q', NaN); as('B', NaN);
+  const v = (price, shares, netDebt, sales, ebitda, ebit, earn) => ({ v: { price, shares, netDebt, sales, ebitda, ebit, earn } });
+  const two = implied([v(10, 100, 200, 1000, 100, 80, 50), v(20, 100, 0, 1000, 200, 100, 100), v(40, 100, 0, 1000, 200, 100, -5)]), eb = two.find(x => x.k === 'evEbitda'), pe = two.find(x => x.k === 'pe');
+  assert.deepEqual([eb.lo, eb.mid, eb.hi], [8, 13, 18]); assert.deepEqual([pe.n, pe.lo, pe.mid], [1, 10, 10]);
+  const loss = implied([v(10, 100, 200, 1000, -5, 80, 50), v(20, 100, 0, 1000, 200, 100, 100)]); assert.equal(loss.find(x => x.k === 'evEbitda').mid, null); assert.equal(implied([]).every(x => x.mid === null), true);
+  const at = s => session(new Date(s)); assert.equal(at('2026-12-23T02:42:00Z'), '2026-12-22'); assert.equal(at('2026-12-25T18:00:00Z'), '2026-12-24'); assert.equal(at('2026-12-28T14:00:00Z'), '2026-12-24'); assert.ok(isFresh('2026-12-24', new Date('2026-12-26T12:00:00Z'))); assert.ok(!isFresh('2026-12-22', new Date('2026-12-23T15:00:00Z')));
+  console.log('Typed numbers, price range and trading days: PASS');
+}

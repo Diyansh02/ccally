@@ -69,7 +69,13 @@ final class Lookups: NSObject, URLSessionTaskDelegate {
         let d = try await get(URL(string: "https://finnhub.io/api/v1/quote?symbol=\(t.replacingOccurrences(of: "-", with: "."))")!, ["X-Finnhub-Token": key], "Finnhub")
         guard let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let c = j["c"] as? Double, let at = j["t"] as? Double, c > 0, at > 0 else { throw Problem("Finnhub has no price for \(t).") }
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "America/New_York"); f.dateFormat = "yyyy-MM-dd"
-        return ["price": c, "date": f.string(from: Date(timeIntervalSince1970: at))]
+        return ["price": c, "date": f.string(from: Date(timeIntervalSince1970: at)), "at": at * 1000]
+    }
+    func beta(_ t: String) async throws -> Double {
+        guard t.range(of: "^[A-Z0-9.\\-]{1,10}\\z", options: .regularExpression) != nil, !Settings.key.isEmpty else { throw Problem("No beta for that.") }
+        let d = try await get(URL(string: "https://finnhub.io/api/v1/stock/metric?symbol=\(t.replacingOccurrences(of: "-", with: "."))&metric=all")!, ["X-Finnhub-Token": Settings.key], "Finnhub")
+        guard let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let m = j["metric"] as? [String: Any], let b = m["beta"] as? Double else { throw Problem("No beta for that.") }
+        return b
     }
 }
 
@@ -112,6 +118,8 @@ final class Files: NSObject, WKURLSchemeHandler {
             case "status": return (["sec": Settings.validEmail(Settings.email), "finnhub": !Settings.key.isEmpty], nil)
             case "sec": return (try await lookups.sec(b["url"] as? String ?? ""), nil)
             case "quote": return (try await lookups.quote(b["t"] as? String ?? ""), nil)
+            case "beta": return (try await lookups.beta(b["t"] as? String ?? ""), nil)
+            case "settings": settings(); return (true, nil)
             default: return (nil, "Not allowed.")
             }
         } catch { return (nil, (error as? Problem)?.text ?? "That lookup failed.") }

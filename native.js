@@ -7,4 +7,6 @@ export const native = {
   async status() { if (!port) return { sec: false, finnhub: false }; try { return await ask({ op: 'status' }); } catch { return { sec: false, finnhub: false }; } },
   sec: url => ask({ op: 'sec', url }),
   quote: t => ask({ op: 'quote', t }),
+  beta: t => ask({ op: 'beta', t }),
+  settings: () => ask({ op: 'settings' }),
 };

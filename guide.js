@@ -185,15 +185,16 @@ export function createGuide({ getMuted, setMuted, onClose, getCompanies = () => 
   }
   addEventListener('pointermove', e => {
     look = [Math.max(-1, Math.min(1, (e.clientX - p.x) / 500)), Math.max(-1, Math.min(1, (e.clientY - p.y) / 420))]; idleT = performance.now();
-    if (drag) { drag.moved += Math.abs(e.movementX) + Math.abs(e.movementY); if (Math.sign(e.movementX) !== drag.dir && Math.abs(e.movementX) > 6) { drag.dir = Math.sign(e.movementX); if (++shaken === 7) feel('dizzy'); } if (drag.moved > 6 && mood !== 'dizzy') { if (drag.moved < 60) feel('wow'); } if (drag.moved > 6) { drag.x = Math.max(50, Math.min(innerWidth - 50, e.clientX)); drag.y = Math.max(50, Math.min(innerHeight - 50, e.clientY)); say.classList.add('away'); } }
+    if (drag) { if (e.pointerId !== drag.id) return; const dx = e.clientX - drag.px, dy = e.clientY - drag.py; drag.px = e.clientX; drag.py = e.clientY; drag.moved += Math.abs(dx) + Math.abs(dy); if (Math.sign(dx) !== drag.dir && Math.abs(dx) > 6) { drag.dir = Math.sign(dx); if (++shaken === 7) feel('dizzy'); } if (drag.moved > 6 && mood !== 'dizzy') { if (drag.moved < 60) feel('wow'); } if (drag.moved > 6) { drag.x = Math.max(50, Math.min(innerWidth - 50, e.clientX)); drag.y = Math.max(50, Math.min(innerHeight - 50, e.clientY)); say.classList.add('away'); } }
   }, { passive: true });
   addEventListener('keydown', () => { idleT = performance.now(); });
   body.addEventListener('pointermove', e => { if (drag) return; petted += Math.abs(e.movementX); if (petted > 420) { petted = 0; feel('love'); } });
   body.addEventListener('pointerleave', () => { petted = 0; });
-  body.addEventListener('pointerdown', e => { shaken = 0; drag = { x: p.x, y: p.y, moved: 0 }; body.setPointerCapture?.(e.pointerId); });
-  const drop = () => { if (!drag) return; const m = drag.moved; drag = null; say.classList.remove('away'); if (m > 6) body.dataset.dragged = '1'; };
+  body.addEventListener('pointerdown', e => { if (drag) return; shaken = 0; drag = { id: e.pointerId, px: e.clientX, py: e.clientY, x: p.x, y: p.y, moved: 0 }; body.setPointerCapture?.(e.pointerId); });
+  const drop = () => { if (!drag) return; const m = drag.moved; drag = null; say.classList.remove('away'); draggedAt = m > 6 ? performance.now() : -1e9; };
   body.addEventListener('pointerup', drop); body.addEventListener('pointercancel', drop);
-  body.addEventListener('click', () => { if (body.dataset.dragged) { delete body.dataset.dragged; return; } menu = !menu; if (menu) feel('happy'); paint(); });
+  let draggedAt = -1e9; // letting go of a drag can send a click, or with a finger none at all
+  body.addEventListener('click', () => { if (performance.now() - draggedAt < 80) return; menu = !menu; if (menu) feel('happy'); paint(); });
   addEventListener('resize', () => visible && place());
 
   function paint() {

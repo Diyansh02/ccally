@@ -25,6 +25,18 @@ export function solveTable(cos) {
   return { rows, avg, med };
 }
 
+// What one share of the target would sell for if the market priced it like its peers. With four peers or more the ends are the middle half, so one wild peer can't stretch them.
+export const UNDER = { evSales: 'sales', evEbitda: 'ebitda', evEbit: 'ebit', pe: 'earn' };
+const cut = (s, q) => { const p = (s.length - 1) * q, i = Math.floor(p); return s[i] + (p - i) * ((s[i + 1] ?? s[i]) - s[i]); };
+export function implied(cos) {
+  const v = cos[0]?.v || {}, rows = cos.slice(1).map(c => solveRow(c.v));
+  return MULTS.map(k => {
+    const m = rows.map(r => r[k]).filter(has).sort((a, b) => a - b), base = v[UNDER[k]], ok = m.length && has(base) && base > 0 && v.shares > 0 && (k === 'pe' || has(v.netDebt));
+    const per = x => (x * base - (k === 'pe' ? 0 : v.netDebt)) / v.shares, half = m.length > 3;
+    return { k, n: m.length, lo: ok ? per(half ? cut(m, 0.25) : m[0]) : null, mid: ok ? per(median(m)) : null, hi: ok ? per(half ? cut(m, 0.75) : m.at(-1)) : null };
+  });
+}
+
 // Rounds the way a spreadsheet does: halves go up, and 2154690.4999999997 is a half.
 export function fixed(v, d) { const p = 10 ** d, n = Math.round(Number((Math.abs(v) * p).toPrecision(14))) / p; return n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }); }
 const paren = (v, d) => { const t = fixed(v, d); return v < 0 && /[1-9]/.test(t) ? `(${t})` : t; };
@@ -47,13 +59,14 @@ export function fileBase(co) {
   return `${n || 'COMPANY'}_CCAlly`;
 }
 
-// Accepts 1,200  $45  (300)  and small sums such as =17000*1.08
-export function parseNum(raw) {
-  let t = String(raw).trim().replace(/^=/, '').replace(/[$,\s×xX]/g, m => m === '×' ? '*' : ''); if (!t) return NaN;
-  const neg = /^\(([\d.]+)\)$/.exec(t); if (neg) t = '-' + neg[1];
+// Accepts 1,200  $45  (300)  and small sums such as =17000*1.08. With scaled on, also 478.83B, 900M, 4.78T and 1,200K, turned into millions.
+const SCALE = { k: 1e-3, m: 1, b: 1e3, t: 1e6 };
+export function parseNum(raw, scaled = false) {
+  let t = String(raw).replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/[\u2212\u2013]/g, '-').trim().replace(/^=/, '').replace(/[$,\s×xX]/g, m => m === '×' ? '*' : ''); if (!t) return NaN;
+  const neg = /^\(([\d.]+[kmbt]?)\)$/i.exec(t); if (neg) t = '-' + neg[1];
   let i = 0;
   const expr = () => { let v = term(); while (t[i] === '+' || t[i] === '-') v = t[i++] === '+' ? v + term() : v - term(); return v; };
   const term = () => { let v = unit(); while (t[i] === '*' || t[i] === '/') v = t[i++] === '*' ? v * unit() : v / unit(); return v; };
-  const unit = () => { if (t[i] === '-') { i++; return -unit(); } if (t[i] === '(') { i++; const v = expr(); if (t[i++] !== ')') return NaN; return v; } const m = /^\d*\.?\d+|^\d+\.?/.exec(t.slice(i)); if (!m) return NaN; i += m[0].length; return Number(m[0]); };
+  const unit = () => { if (t[i] === '-') { i++; return -unit(); } if (t[i] === '(') { i++; const v = expr(); if (t[i++] !== ')') return NaN; return v; } const m = /^\d*\.?\d+|^\d+\.?/.exec(t.slice(i)); if (!m) return NaN; i += m[0].length; const u = scaled && /^[kmbt]/i.exec(t.slice(i)); if (u) i++; return Number(m[0]) * (u ? SCALE[u[0].toLowerCase()] : 1); };
   const v = expr(); return i === t.length ? v : NaN;
 }
