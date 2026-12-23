@@ -1,0 +1,16 @@
+{
+  "name": "ccally",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=21.2"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "build": "node scripts/build.mjs",
+    "test": "node test/cca.test.mjs && node test/edgar.test.mjs && node test/peers.test.mjs && node test/course.test.mjs && node test/fix.test.mjs && node test/lookup.test.mjs",
+    "data": "node scripts/snapshot.mjs",
+    "mac": "./mac/build.sh"
+  }
+}

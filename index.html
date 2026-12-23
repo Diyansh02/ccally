@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CCAlly</title>
+<meta name="description" content="Learn how to value a company by looking at its neighbours, build a comparable company analysis one step at a time, and practise by fixing broken tables.">
+<meta name="theme-color" content="#E6E1F0">
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20viewBox%3D'0%200%2032%2032'%3E%3Cpath%20d%3D'M10.5%209h11A7.5%207.5%200%200%201%2029%2016.5v8.3q0%202.7%201.7%204-4.2%201.2-7.3-.5H8.6q-3.1%201.7-7.3.5Q3%2027.5%203%2024.8v-8.3A7.5%207.5%200%200%201%2010.5%209ZM20.1%205.7l-4.2%201.9q-1.3.5-1.3-.8V2.6q0-1.3%201.3-.8l4.2%201.9a2%202%200%200%201%202.8%200l4.2-1.9q1.3-.5%201.3.8v4.2q0%201.3-1.3.8l-4.2-1.9a2%202%200%200%201-2.8%200Z'%20fill%3D'%2373304F'%2F%3E%3Cpath%20d%3D'M10.3%2013.2h11.4a3.6%203.6%200%200%201%203.6%203.6v3.9a3.6%203.6%200%200%201-3.6%203.6H10.3a3.6%203.6%200%200%201-3.6-3.6v-3.9a3.6%203.6%200%200%201%203.6-3.6Z'%20fill%3D'%23FFFDF8'%2F%3E%3Cpath%20d%3D'M11.3%2017.6a1.2%201.2%200%200%201%202.4%200v2.2a1.2%201.2%200%200%201-2.4%200ZM18.3%2017.6a1.2%201.2%200%200%201%202.4%200v2.2a1.2%201.2%200%200%201-2.4%200Z'%20fill%3D'%231B1A17'%2F%3E%3C%2Fsvg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Libre+Caslon+Condensed:ital,wght@0,400..700;1,400..700&family=Schibsted+Grotesk:wght@400..700&display=swap">
+<link rel="stylesheet" href="styles.css?v=1">
+</head>
+<body data-view="hub">
+<div id="loader" role="status" aria-label="Opening CCAlly">
+  <svg viewBox="0 0 32 32" aria-hidden="true">
+    <path class="ld-head" pathLength="1" d="M10.5 9h11A7.5 7.5 0 0 1 29 16.5v8.3q0 2.7 1.7 4-4.2 1.2-7.3-.5H8.6q-3.1 1.7-7.3.5Q3 27.5 3 24.8v-8.3A7.5 7.5 0 0 1 10.5 9ZM20.1 5.7l-4.2 1.9q-1.3.5-1.3-.8V2.6q0-1.3 1.3-.8l4.2 1.9a2 2 0 0 1 2.8 0l4.2-1.9q1.3-.5 1.3.8v4.2q0 1.3-1.3.8l-4.2-1.9a2 2 0 0 1-2.8 0Z"/><path class="ld-visor" d="M10.3 13.2h11.4a3.6 3.6 0 0 1 3.6 3.6v3.9a3.6 3.6 0 0 1-3.6 3.6H10.3a3.6 3.6 0 0 1-3.6-3.6v-3.9a3.6 3.6 0 0 1 3.6-3.6Z"/><path class="ld-eyes" d="M11.3 17.6a1.2 1.2 0 0 1 2.4 0v2.2a1.2 1.2 0 0 1-2.4 0ZM18.3 17.6a1.2 1.2 0 0 1 2.4 0v2.2a1.2 1.2 0 0 1-2.4 0Z"/>
+  </svg>
+</div>
+<canvas id="stage" aria-hidden="true" hidden></canvas>
+<button type="button" id="back" class="back" title="Back" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></button>
+<main id="view"></main>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<noscript><p class="reads">CCAlly needs JavaScript to open its folders.</p></noscript>
+<script src="vendor/three.min.js" defer></script>
+<script src="vendor/jspdf.umd.min.js" defer></script>
+<script src="app.bundle.js?v=1" defer></script>
+</body>
+</html>

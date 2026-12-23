@@ -1,0 +1,62 @@
+# CCAlly
+
+Learn, build and practise comparable company analysis (CCA): working out what a company is worth by looking at companies like it.
+
+**Live site: https://diyansh02.github.io/ccally/**
+
+## What's inside
+- **Build a CCA:** pick a company and its peers, then go through size, debt, profit and multiples one sheet at a time. Exports a PDF and an Excel file.
+- **Learn a CCA:** 20 pages, one idea each, at three speeds.
+- **Fix the broken comps table:** made-up companies with planted mistakes to find.
+
+## Where the numbers come from
+| Number | Source |
+|---|---|
+| Sales, EBITDA, EBIT, earnings, diluted shares, net debt | [SEC EDGAR](https://www.sec.gov/edgar), collected ahead of time for about 600 US companies. Each one links to its filing. |
+| Peer ideas | Competitors named in the company's own 10-K, then the same SEC industry at a similar size. |
+| Share price | You type it. Free price feeds don't allow their data to be republished. |
+| Any other company | You type its numbers. |
+
+The figures are a saved copy, and the Build page shows its date. A number that can't be built for the latest report date is left blank. One with any doubt is marked "check", with the reason.
+
+Your table stays in your browser. There is no account and no tracking. Fonts load from Google Fonts.
+
+## Run it
+Nothing to install. With Node 21.2 or newer:
+
+```bash
+npm start
+```
+
+Then open http://localhost:8010. It uses the saved figures, like the public site.
+
+**Live lookups (optional, on your own computer only).** Copy `.env.example` to `.env`:
+- `SEC_CONTACT`: your email. SEC asks every program for one, and it is sent to sec.gov only.
+- `FINNHUB_KEY`: adds prices and news. Finnhub's free plan is described as personal use only, so don't host this publicly.
+
+## The Mac app
+The same pages in a window of their own, plus live lookups a website can't do. It needs macOS 13 or later.
+
+```bash
+npm run mac
+```
+
+That builds `dist/CCAlly.app` using Apple's free Command Line Tools (`xcode-select --install`). In **CCAlly > Data Settings** you can add:
+- **Your email:** turns on live SEC lookups. The SEC asks every program for one, and it goes to sec.gov only.
+- **Your own Finnhub key (optional):** fills in share prices. It is kept in the Mac's Keychain and goes to finnhub.io only. Finnhub's free plan is described as personal use only, so check its terms.
+
+Without either, the app works from the saved figures and you type prices. It runs in Apple's sandbox, and the pages can't see the email or the key.
+
+## Work on it
+| Command | What it does |
+|---|---|
+| `npm run build` | Rebuilds `app.bundle.js`. Run it after every edit. |
+| `npm test` | Checks the maths, the SEC reader, the lessons, 6,000 practice tables and the public data. |
+| `SEC_CONTACT=you@example.com npm run data -- 600` | Collects the SEC figures again. |
+| `npm run mac` | Builds the Mac app. |
+
+A GitHub Action can do that last step every weekday. It stays off until the repository has a secret named `SEC_CONTACT`.
+
+Built with [Three.js](https://threejs.org) and [jsPDF](https://github.com/parallax/jsPDF), both MIT licensed. Sibling project: [DCFella](https://github.com/Diyansh02/dcfella).
+
+For learning only. Not investment advice.

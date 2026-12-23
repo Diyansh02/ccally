@@ -1,0 +1,48 @@
+// Where the numbers come from. On the public site: SEC figures collected ahead of time in data/, so no server, key or email is involved.
+// With the optional helper (npm start) and an SEC contact set: live lookups. Either way, anything missing can be typed in.
+// In the Mac app: the same saved figures, plus live SEC figures and prices if the reader has set them up.
+import { native } from './native.js';
+import { fromFacts, latest } from './server/edgar.mjs';
+import { statementPages, readStatement } from './server/statements.mjs';
+
+let mode = null, index = null, can = { sec: false, finnhub: false };
+const json = async url => { const r = await fetch(url); if (!r.ok) throw new Error('missing'); return r.json(); };
+const plain = s => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const files = new Map(), company = t => { if (!files.has(t)) files.set(t, json(`data/c/${encodeURIComponent(t)}.json`).catch(e => { files.delete(t); throw e; })); return files.get(t); };
+
+async function helper(what, q) {
+  const LOST = 'CCAlly’s helper isn’t running, so I can’t look anything up.'; let r;
+  try { r = await fetch(`api/${what}?${new URLSearchParams(q)}`); } catch { throw new Error(LOST); }
+  const j = await r.json().catch(() => null); if (!r.ok || !j) throw new Error(j?.error?.message || LOST); return j;
+}
+const local = () => /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+async function status() {
+  if (local()) { try { const s = await helper('status', {}); if (s.sec) { mode = 'live'; return s; } } catch {} }
+  index = await json('data/index.json'); mode = 'saved'; can = await native.status(); return { sec: true, finnhub: can.finnhub, live: can.sec, saved: index.made, count: index.list.length };
+}
+// exact ticker, exact name, then names that start with it, tickers that start with it, names that contain it
+export function search(list, q) {
+  const w = plain(q), up = q.trim().toUpperCase(); if (!w) return [];
+  const score = c => { const n = plain(c.name); return c.t === up ? 0 : n === w ? 1 : n.startsWith(w + ' ') ? 2 : n.startsWith(w) ? 3 : c.t.startsWith(up) ? 4 : (' ' + n).includes(' ' + w) ? 5 : 9; };
+  return list.map((c, i) => [score(c), i, c]).filter(x => x[0] < 9).sort((a, b) => a[0] - b[0] || a[1] - b[1]).slice(0, 7).map(x => ({ ...x[2], exact: x[0] < 2 }));
+}
+async function live(t) {
+  let hit = index.list.find(c => c.t === t);
+  if (!hit) { const c = Object.values(JSON.parse(await native.sec('https://www.sec.gov/files/company_tickers.json'))).find(x => x.ticker === t); if (!c) throw new Error(`The SEC list has no company with the ticker ${t}.`); hit = { t, name: c.title, cik: c.cik_str }; }
+  const facts = JSON.parse(await native.sec(`https://data.sec.gov/api/xbrl/companyfacts/CIK${String(hit.cik).padStart(10, '0')}.json`)), l = latest(facts), base = a => `https://www.sec.gov/Archives/edgar/data/${hit.cik}/${a.replace(/-/g, '')}/`;
+  const one = async (a, kinds) => { const at = statementPages(await native.sec(base(a) + 'FilingSummary.xml')); return Promise.all(kinds.map(async k => at[k] ? { ...readStatement(await native.sec(base(a) + at[k])), url: base(a) + at[k] } : null)); };
+  const [now, year] = l ? await Promise.all([one(l.accn, ['cash', 'balance']).catch(() => []), l.year ? one(l.year, ['cash']).catch(() => []) : []]) : [[], []];
+  if (now[0]) Object.assign(now[0], { form: l.form, filed: l.filed }); if (year[0]) year[0].form = '10-K';
+  return { ...hit, ...fromFacts(facts, undefined, { cash: now[0], balance: now[1], year: year[0] }) };
+}
+export async function lookup(what, q = {}) {
+  if (what === 'status') return status();
+  if (mode === 'live') return helper(what, q);
+  if (what === 'search') return { list: search(index.list, q.q || '') };
+  if (what === 'quote' && can.finnhub) { const p = await native.quote(q.t); return { price: p.price, src: { kind: 'finnhub', label: 'Finnhub quote', date: p.date, period: '', url: '', flag: '', note: '' } }; }
+  if (what === 'quote') throw new Error('Share prices aren’t free to republish, so this one is yours.');
+  let why = 'This company isn’t in the free SEC set.'; if (what === 'company' && can.sec) { try { return await live(q.t); } catch (e) { why = e.message; } }
+  const c = await company(q.t).catch(() => { throw new Error(why); });
+  if (what === 'company' && can.sec) return { ...c, src: Object.fromEntries(Object.entries(c.src).map(([k, x]) => [k, { ...x, flag: x.flag || 'check', note: `Saved copy, because the live lookup failed: ${why.replace(/\.$/, '')}. ${x.note || ''}`.trim() }])) };
+  return what === 'company' ? c : c[what];
+}

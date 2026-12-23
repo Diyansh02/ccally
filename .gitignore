@@ -1,0 +1,19 @@
+# Secrets: never commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+
+# Deploy links
+.vercel/
+.netlify/
+.wrangler/
+
+# Local
+node_modules/
+.cache/
+.DS_Store
+.impeccable/
+dist/
