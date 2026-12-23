@@ -60,7 +60,7 @@ Without either, the app works from the saved figures and you type prices. It run
 | Command | What it does |
 |---|---|
 | `npm run build` | Rebuilds `app.bundle.js`. Run it after every edit. |
-| `npm test` | Checks the maths, typed numbers, trading days, the SEC reader, the lessons, 6,000 practice tables and the public data. |
+| `npm test` | Checks the maths, typed numbers, trading days, the SEC reader, the lessons, 6,000 practice tables, the public data and the local server. |
 | `SEC_CONTACT=you@example.com npm run data -- 600` | Optional. Collects the built-in SEC figures again. |
 | `SEC_CONTACT=you@example.com npm run world -- 720` | Optional. Collects companies from other countries that file with the SEC, and the exchange rates. |
 | `npm run mac` | Builds the Mac app. |

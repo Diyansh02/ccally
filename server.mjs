@@ -73,7 +73,9 @@ const sicCodes = () => keep('industries', 43200, async () => {
     try { const { size, part } = await bytes(0, 99); if (!part || !size) continue; const at = zipEntry((await bytes(size - 4096, size - 1)).b, size, 'sub.txt'); if (at) return industries(unpack((await bytes(at.at, at.at + at.packed + 600)).b, at.packed)); } catch (e) { if (e.code !== 'not-found') throw e; } }
   throw new Oops('not-found', 'SEC’s industry list was not where I expected it.', 404);
 });
-const yearSales = () => keep('sales-' + (new Date().getUTCFullYear() - 1), 10080, async () => { const out = {}; for (const tag of ['RevenueFromContractWithCustomerExcludingAssessedTax', 'Revenues']) for (const d of (await sec(`https://data.sec.gov/api/xbrl/frames/us-gaap/${tag}/USD/CY${new Date().getUTCFullYear() - 1}.json`)).data) out[d.cik] = Math.max(out[d.cik] || 0, d.val); return out; });
+// Yearly reports arrive by March, so until then the last complete set of sales is from the year before.
+const salesYear = (d = new Date()) => d.getUTCFullYear() - (d.getUTCMonth() < 3 ? 2 : 1);
+const yearSales = () => keep('sales-' + salesYear(), 10080, async () => { const out = {}; for (const tag of ['RevenueFromContractWithCustomerExcludingAssessedTax', 'Revenues']) for (const d of (await sec(`https://data.sec.gov/api/xbrl/frames/us-gaap/${tag}/USD/CY${salesYear()}.json`)).data) out[d.cik] = Math.max(out[d.cik] || 0, d.val); return out; });
 
 export const API = {
   async status() { return { sec: !!contact(), finnhub: !!env('FINNHUB_KEY') }; },
@@ -128,7 +130,7 @@ export const server = http.createServer(async (req, res) => {
   }
   // Only the page's own files: top level, vendor/ or data/, known types, nothing hidden and nothing from the server.
   const rel = file === '/' ? 'index.html' : file.slice(1), type = TYPE[path.extname(rel)];
-  if (!type || !/^(vendor\/|data\/(c\/)?)?[\w-][\w.-]*$/.test(rel) || (type === TYPE['.json'] && !rel.startsWith('data/'))) return send(res, 404, 'text/plain', 'Not found');
+  if (!type || !/^(vendor\/|data\/([cw]\/)?)?[\w-][\w.-]*$/.test(rel) || (type === TYPE['.json'] && !rel.startsWith('data/'))) return send(res, 404, 'text/plain', 'Not found');
   fs.readFile(path.join(root, rel), (err, body) => err ? send(res, 404, 'text/plain', 'Not found') : send(res, 200, type, req.method === 'HEAD' ? '' : body));
 });
 if (process.argv[1] === import.meta.filename) server.listen(PORT, '127.0.0.1', () => console.log(`CCAlly is open at http://localhost:${PORT}\nSEC lookups: ${contact() ? 'on' : 'off (set SEC_CONTACT in .env)'}. Live prices: ${env('FINNHUB_KEY') ? 'on' : 'off (optional, set FINNHUB_KEY in .env)'}.`));

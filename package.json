@@ -9,7 +9,7 @@
   "scripts": {
     "start": "node server.mjs",
     "build": "node scripts/build.mjs",
-    "test": "node test/cca.test.mjs && node test/edgar.test.mjs && node test/peers.test.mjs && node test/course.test.mjs && node test/fix.test.mjs && node test/lookup.test.mjs && node test/world.test.mjs && node test/filings.test.mjs",
+    "test": "node test/cca.test.mjs && node test/edgar.test.mjs && node test/peers.test.mjs && node test/course.test.mjs && node test/fix.test.mjs && node test/lookup.test.mjs && node test/world.test.mjs && node test/filings.test.mjs && node test/server.test.mjs",
     "data": "node scripts/snapshot.mjs",
     "world": "node scripts/world.mjs",
     "mac": "./mac/build.sh"
