@@ -132,6 +132,7 @@ return { buildPdf, exportTemplatePdf };
 const { COL, HEADS, NOTES, STATE, sourceRows, buildWorkbook, toXlsx, exportXlsx } = (() => {
 // A working .xlsx, written by hand to look like CCA_Template.pdf: blue inputs, black formulas. No library, no server.
 
+
 const NAVY = '173A6A', GREY = 'EDEDED', GOLD = 'E89A2D', YELLOW = 'FFFF00', BLUE = '0000FF', TOP = 6, LAST = TOP + MAX_ROWS - 1;
 const COL = { name: 'A', price: 'B', shares: 'C', mcap: 'D', netDebt: 'E', ev: 'F', sales: 'G', ebitda: 'H', ebit: 'I', earn: 'J', evSales: 'K', evEbitda: 'L', evEbit: 'M', pe: 'N' };
 const NF = k => k === 'price' ? '#,##0.00' : MULTS.includes(k) ? '#,##0.0"x"' : '#,##0.0;[Red](#,##0.0)';
@@ -140,7 +141,7 @@ const NOTES = [['Blue font = user inputs'], ['Black font = formulas'], ['Market 
 
 // One line per number: what it is, where it came from, and whether it still needs a look.
 const STATE = s => !s || s.flag === 'missing' ? 'Missing' : s.flag === 'check' ? 'Check' : s.kind === 'you' ? 'Typed by you' : s.kind === 'sample' ? 'Sample figure' : 'OK';
-const sourceRows = cos => cos.flatMap(c => INPUTS.map(k => { const s = c.src[k] || {}, v = c.v[k]; return { co: c.name, k, item: LABEL[k], v: has(v) ? v : null, from: s.label || '', period: s.period || '', date: s.date || '', state: has(v) ? STATE(s) : 'Missing', note: s.note || '', url: s.url || '' }; }));
+const sourceRows = cos => cos.flatMap(c => INPUTS.map(k => { const s = c.src[k] || {}, v = c.v[k]; return { co: c.name, k, item: LABEL[k], v: has(v) ? v : null, from: s.label || '', period: inMonths(s.period), date: k === 'price' ? s.date || '' : inMonths(s.date), state: has(v) ? STATE(s) : 'Missing', note: k === 'price' ? s.note || '' : inMonths(s.note), url: s.url || '' }; }));
 function buildWorkbook(cos) {
   const t = solveTable(cos), d = {}, keys = Object.keys(COL), put = (ref, v, f, s = {}) => { d[ref] = { v, f, s }; };
   const band = (r, fill, a = 0, b = 13) => { for (let c = a; c <= b; c++) put(String.fromCharCode(65 + c) + r, null, null, { fill }); };
@@ -1260,12 +1261,15 @@ const prices = {
 return { nyDay, nyTime, holidays, session, isFresh, prices };
 })();
 
-const { setRates, rateLine, canConvert, homeOf, readMoney, inDollars } = (() => {
+const { inMonths, setRates, rateLine, canConvert, homeOf, readMoney, inDollars } = (() => {
 // Money from other countries. Companies outside the US report in their own currency, and people read prices in it, so this turns both into US dollars at one dated rate.
 // The rates are collected with the company figures (scripts/foreign.mjs). Same file in DCFella and CCAlly.
 let fx = null;
+// Dates of reports and rates are shown as a month and a year: 2026-12-18 becomes December 2026. Share prices keep their exact day, because they change every day.
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const inMonths = text => String(text ?? '').replace(/\b(\d{4})-(0[1-9]|1[0-2])-\d\d\b/g, (_, y, m) => `${MONTHS[m - 1]} ${y}`);
 const setRates = r => { fx = r?.usd ? r : null; };
-const rateLine = cur => fx?.usd[cur] ? `1 ${cur} = $${Number(fx.usd[cur].toPrecision(4))}, the ${fx.also?.[cur] ? 'Federal Reserve' : 'European Central Bank'}’s rate for ${fx.also?.[cur] || fx.on}` : '';
+const rateLine = cur => fx?.usd[cur] ? `1 ${cur} = $${Number(fx.usd[cur].toPrecision(4))}, the ${fx.also?.[cur] ? 'Federal Reserve' : 'European Central Bank'}’s rate from ${inMonths(fx.also?.[cur] || fx.on)}` : '';
 const canConvert = cur => cur === 'USD' || !!fx?.usd[cur];
 
 // Tickers with an ending belong to a stock exchange outside the US, such as AIR.PA for Airbus in Paris.
@@ -1291,7 +1295,7 @@ function inDollars(c) {
   return { ...c, v: Object.fromEntries(Object.entries(c.v).map(([k, v]) => [k, k === 'shares' ? v : x(v)])), src: Object.fromEntries(Object.entries(c.src).map(([k, s]) => [k, k === 'shares' || c.v[k] == null ? { ...s, bridge: s.bridge?.map(([n, v]) => [n, x(v)]) } : { ...s, note: `${s.note ? s.note + ' ' : ''}${say}`, parts: s.parts?.map(p => ({ ...p, v: x(p.v) })), bridge: s.bridge?.map(([n, v]) => [n, x(v)]) }])) };
 }
 
-return { setRates, rateLine, canConvert, homeOf, readMoney, inDollars };
+return { inMonths, setRates, rateLine, canConvert, homeOf, readMoney, inDollars };
 })();
 
 const { canFind, closeFind, findNumber, askKey } = (() => {
@@ -1686,7 +1690,8 @@ const { renderBuild } = (() => {
 
 
 
-const TOP = 6, x1 = v => v === NM ? 'NM' : has(v) ? v.toFixed(1) + 'x' : '?', short = n => String(n).replace(/[,.]?\s+(inc|corp|corporation|company|co|ltd|limited|plc|holdings?|group|technologies|technology|holding)\b\.?/gi, '').trim() || n;
+const UNIT = { price: '$', shares: 'millions', mcap: '$ millions', netDebt: '$ millions', ev: '$ millions', sales: '$ millions', ebitda: '$ millions', ebit: '$ millions', earn: '$ millions' };
+const x1 = v => v === NM ? 'NM' : has(v) ? v.toFixed(1) + 'x' : '?', short = n => String(n).replace(/[,.]?\s+(inc|corp|corporation|company|co|ltd|limited|plc|holdings?|group|technologies|technology|holding)\b\.?/gi, '').trim() || n;
 const WORDS = { mcap: 'Price × diluted shares.', ev: 'Market cap + net debt.', evSales: 'EV ÷ sales.', evEbitda: 'EV ÷ EBITDA.', evEbit: 'EV ÷ EBIT.', pe: 'Market cap ÷ earnings.' };
 const HINT = { price: 'What one share costs today.', shares: 'In millions, counting the shares that options and convertibles could add.', netDebt: 'Debt minus cash and short-term investments. Below zero means more cash than debt.', sales: 'Last twelve months, in $ millions.', ebitda: 'Operating profit with depreciation and amortization added back.', ebit: 'Operating profit, before interest and tax.', earn: 'Net income: what is left for the owners.' };
 const FROM = { mcap: ['price', 'shares'], ev: ['mcap', 'netDebt'], evSales: ['ev', 'sales'], evEbitda: ['ev', 'ebitda'], evEbit: ['ev', 'ebit'], pe: ['mcap', 'earn'] };
@@ -1731,10 +1736,10 @@ function renderBuild(view, ctx) {
     <header class="top"><h1 class="title" tabindex="-1">Build a CCA</h1><p class="reads" id="reads" role="status"></p>
       <div class="takes"><button type="button" class="btn" data-out="pdf">Export PDF</button><button type="button" class="btn quiet" data-out="xlsx">Export Excel</button></div></header>
     <div class="bench">
-      <section class="book" aria-label="Comps table"><div class="fx"><output id="ref"></output><div id="fx"></div></div><div class="gridwrap" id="grid"></div><div id="parts" hidden></div>
-        <div class="sheets" role="tablist" aria-label="Steps">${SHEETS.map((s, i) => `<button type="button" role="tab" data-s="${i}">${s.name}</button>`).join('')}</div></section>
+      <div class="left"><section class="book calm" aria-label="Comps table"><div class="sheets" role="tablist" aria-label="Steps">${SHEETS.map((s, i) => `<button type="button" role="tab" data-s="${i}">${s.name}</button>`).join('')}</div>
+        <div class="fx"><div id="fx"></div></div><div class="gridwrap" id="grid"></div><div id="parts" hidden></div></section><p class="stamp" id="stamp" hidden></p></div>
       <figure class="pic" data-guide-side><div id="pic"></div><figcaption id="cap"></figcaption></figure>
-    </div><p class="stamp" id="stamp" hidden></p></div>`;
+    </div></div>`;
   const $ = id => view.querySelector('#' + id), grid = $('grid'), bench = view.querySelector('.bench');
   ctx.onLeave(() => { if (editing) finish(true); gone = true; closeFind(); });
 
@@ -1800,19 +1805,18 @@ function renderBuild(view, ctx) {
     if (wide) { grid.innerHTML = full(); refresh(); return; }
     if (s.id === 'range') {
       const list = implied(cos), why = x => !x.n ? 'No peer has this one yet.' : has(cos[0].v[UNDER[x.k]]) && cos[0].v[UNDER[x.k]] <= 0 ? `Its ${LABEL[UNDER[x.k]]} is not above zero, so this one can’t be used.` : `Needs ${[UNDER[x.k], 'shares', ...(x.k === 'pe' ? [] : ['netDebt'])].filter(k => !has(cos[0].v[k])).map(k => LABEL[k]).join(' and ')} for ${esc(short(cos[0].name))}.`;
-      grid.innerHTML = `<table class="xl co n3 span" aria-label="What one share would be"><thead><tr class="yr"><th></th><td class="lb">If priced on</td><td>Low</td><td>Middle</td><td>High</td></tr></thead><tbody>${list.map((x, i) => `<tr><th scope="row">${i + 1}</th><td class="lb">${LABEL[x.k]}</td>${has(x.mid) ? [x.lo, x.mid, x.hi].map((v, q) => `<td${q === 1 ? ' class="mid"' : ''}>${v < 0 ? 'Below $0' : usd(v)}</td>`).join('') : `<td class="hint" colspan="3">${why(x)}</td>`}</tr>`).join('')}</tbody></table><p class="off pad">Each line takes the peers’ multiple, applies it to ${esc(short(cos[0].name))}’s own numbers${list.some(x => x.k !== 'pe' && has(x.mid)) ? ', takes off net debt' : ''} and divides by its shares. ${cos.length > 4 ? 'Low and high leave out the most extreme quarter of peers at each end.' : 'Low and high are the lowest and highest peer.'}</p>`; refresh(); return;
+      grid.innerHTML = `<table class="xl co n3 span" aria-label="What one share would be"><thead><tr class="yr"><td class="lb">If priced on</td><td>Low</td><td>Middle</td><td>High</td></tr></thead><tbody>${list.map(x => `<tr><th scope="row" class="lb">${LABEL[x.k]}</th>${has(x.mid) ? [x.lo, x.mid, x.hi].map((v, q) => `<td${q === 1 ? ' class="mid"' : ''}>${v < 0 ? 'Below $0' : usd(v)}</td>`).join('') : `<td class="hint" colspan="3">${why(x)}</td>`}</tr>`).join('')}</tbody></table><p class="off pad">Each line takes the peers’ multiple, applies it to ${esc(short(cos[0].name))}’s own numbers${list.some(x => x.k !== 'pe' && has(x.mid)) ? ', takes off net debt' : ''} and divides by its shares. ${cos.length > 4 ? 'Low and high leave out the most extreme quarter of peers at each end.' : 'Low and high are the lowest and highest peer.'}</p>`; refresh(); return;
     }
     const M = s.id === 'multiples';
-    grid.innerHTML = `<table class="xl co n${s.cols.length}" role="grid" aria-label="${s.name}"><thead><tr><th></th><th scope="col">A</th>${s.cols.map(k => `<th scope="col">${COL[k]}</th>`).join('')}</tr></thead><tbody>
-      <tr class="yr"><th scope="row">4</th><td class="lb">Company</td>${s.cols.map(k => `<td>${LABEL[k]}</td>`).join('')}</tr>
-      ${cos.map((c, i) => `<tr data-row="${i}" class="${i ? '' : 'me'}"><th scope="row">${TOP + i}</th><td class="lb">${esc(short(c.name))}</td>${s.cols.map(k => `<td role="gridcell" tabindex="-1" data-k="${k}" data-i="${i}" class="${INPUTS.includes(k) ? 'in' : 'out'}"></td>`).join('')}</tr>`).join('')}
-      ${M ? ['Average', 'Median'].map((n, q) => `<tr class="sum"><th scope="row">${TOP + MAX_ROWS + q}</th><td class="lb">${n}</td>${s.cols.map(k => `<td data-sum="${q ? 'med' : 'avg'}" data-m="${k}"></td>`).join('')}</tr>`).join('') : ''}</tbody></table>`;
+    grid.innerHTML = `<table class="xl co n${s.cols.length}" role="grid" aria-label="${s.name}"><thead><tr class="yr"><td class="lb"></td>${s.cols.map(k => `<th scope="col">${LABEL[k]}${UNIT[k] ? `<small>${UNIT[k]}</small>` : ''}</th>`).join('')}</tr></thead><tbody>
+      ${cos.map((c, i) => `<tr data-row="${i}" class="${i ? '' : 'me'}"><th scope="row" class="lb">${esc(short(c.name))}</th>${s.cols.map(k => `<td role="gridcell" tabindex="-1" data-k="${k}" data-i="${i}" class="${INPUTS.includes(k) ? 'in' : 'out'}"></td>`).join('')}</tr>`).join('')}
+      ${M ? ['Average', 'Median'].map((n, q) => `<tr class="sum"><th scope="row" class="lb">${n}<small>of the peers</small></th>${s.cols.map(k => `<td data-sum="${q ? 'med' : 'avg'}" data-m="${k}"></td>`).join('')}</tr>`).join('') : ''}</tbody></table>`;
     select(grid.querySelector(`td[data-k="${s.start}"]`), false);
   }
 
   function finder() {
     const first = sheet === 0, c = cos[0];
-    const off = api === false ? 'Lookups are off, because this page was opened as a file. Type any name and fill in the numbers yourself.' : api?.live ? `Company figures come live from the SEC. ${api.finnhub ? 'Prices come from your Finnhub key.' : 'Share prices need you.'}` : api?.saved ? `${api.count.toLocaleString('en-US')} US companies${api.away ? ` and ${api.away.toLocaleString('en-US')} from ${api.lands} other places` : ''} fill in from their official reports, collected ${api.saved}. ${api.finnhub ? 'Share prices fill in from your Finnhub key.' : 'Share prices need you.'} ${api.finnhub ? 'Your key can fetch any other US company too.' : 'Your own free key can fill in prices and any other US company.'} You can always type the numbers yourself, in any currency.` : api && !api.finnhub ? 'Company figures fill in from the SEC. Share prices need you.' : '';
+    const off = api === false ? 'Lookups are off, because this page was opened as a file. Type any name and fill in the numbers yourself.' : api?.live ? `Company figures come live from the SEC. ${api.finnhub ? 'Prices come from your Finnhub key.' : 'Share prices need you.'}` : api?.saved ? `${(api.count + (api.away || 0)).toLocaleString('en-US')} companies${api.away ? ` from ${api.lands + 1} countries and territories` : ''} fill in from their official reports, collected in ${inMonths(api.saved)}. ${api.finnhub ? 'Prices, and any other US company, come from your key.' : 'You add the share prices, or a free key does it for you.'}` : api && !api.finnhub ? 'Company figures fill in from the SEC. Share prices need you.' : '';
     grid.innerHTML = `<div class="finder">
       ${first ? (c ? `<div class="pick"><p class="big">${esc(c.name)}${c.t ? ` <span>${esc(c.t)}</span>` : ''}</p><p id="tally"></p></div>` : '<p class="big">Which company do you want to value?</p>') : `<ul class="crew">${cos.slice(1).map((p, i) => `<li data-id="${p.id}"><b>${esc(p.name)}</b><span>${esc(p.t)}</span><i data-got="${i + 1}"></i><button type="button" data-drop="${i + 1}" aria-label="Remove ${esc(p.name)}">Remove</button></li>`).join('') || '<li class="none">No peers yet. Four or five good ones are plenty.</li>'}</ul>`}
       <label class="find"><span>${first ? (c ? 'Change the company' : 'Name or ticker') : 'Add a peer'}</span><input id="q" type="text" autocomplete="off" spellcheck="false" maxlength="60" placeholder="${first ? 'Credo or CRDO' : 'Name or ticker'}" aria-describedby="off"></label>
@@ -1826,7 +1830,7 @@ function renderBuild(view, ctx) {
   }
   function hints() { // ideas in groups, each saying where it came from; nothing joins the table until you press it
     if (none) return '<p class="off">I couldn’t find any likely peers for this one. Name some yourself, and check its yearly report for who it competes with.</p>'; if (!ideas) return cos[0]?.t && canFind() ? '<p class="off" role="status">Looking for likely peers…</p>' : '';
-    const r = ideas.find(p => p.from === 'report'), z = ideas.find(p => p.from === 'size'), w = ideas.find(p => p.from === 'field'), G = [['finnhub', 'Listed as similar by Finnhub'], ['report', r && `Named as competitors in <a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${esc(short(cos[0].name))}’s yearly report</a>, filed ${esc(r.date)}`], ['size', z && `Same SEC industry${z.trade ? ` (${esc(z.trade.toLowerCase())})` : ''}, closest in yearly sales`], ['field', w && `Same wider industry (${esc(w.trade)}) in <a href="https://pages.stern.nyu.edu/~adamodar/New_Home_Page/datacurrent.html" target="_blank" rel="noopener noreferrer">NYU Stern’s list</a>, closest in yearly sales`]];
+    const r = ideas.find(p => p.from === 'report'), z = ideas.find(p => p.from === 'size'), w = ideas.find(p => p.from === 'field'), G = [['finnhub', 'Listed as similar by Finnhub'], ['report', r && `Named as competitors in <a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${esc(short(cos[0].name))}’s yearly report</a>, filed in ${esc(inMonths(r.date))}`], ['size', z && `Same SEC industry${z.trade ? ` (${esc(z.trade.toLowerCase())})` : ''}, closest in yearly sales`], ['field', w && `Same wider industry (${esc(w.trade)}) in <a href="https://pages.stern.nyu.edu/~adamodar/New_Home_Page/datacurrent.html" target="_blank" rel="noopener noreferrer">NYU Stern’s list</a>, closest in yearly sales`]];
     const left = ideas.filter(p => !cos.some(x => x.t === p.t)); if (!left.length) return '';
     return `<div class="ideas"><p><b>Ideas to check.</b> Press one to add it, if you’d defend the choice.</p>${cos.length === 1 && left.length > 1 ? `<div><button type="button" class="five" data-five>Add the first ${['', '', 'two', 'three', 'four', 'five'][Math.min(5, left.length)]} for me</button></div>` : ''}${G.map(([k, say]) => { const l = left.filter(p => p.from === k); return l.length ? `<p>${say}</p><div>${l.map(p => `<button type="button" data-idea="${esc(p.t)}">${esc(short(p.name))}${p.w ? `, ${esc(p.w)}` : ''}</button>`).join('')}</div>` : ''; }).join('')}</div>`;
   }
@@ -1876,9 +1880,9 @@ function renderBuild(view, ctx) {
   function stamp() {
     const p = $('stamp'), real = cos.filter(c => c.src.price?.kind !== 'sample'); p.hidden = sheet < 2 || !real.length; if (p.hidden) return;
     const have = real.filter(c => has(c.v.price)), old = have.filter(c => srcOf(c, 'price').stale).length, at = Math.min(...have.filter(c => c.src.price.kind === 'finnhub' && c.src.price.at).map(c => c.src.price.at)), looking = real.some(c => busy.has(c.id));
-    const say1 = api?.saved && !api.live ? `Company figures come from official reports, collected ${api.saved}.` : api?.sec ? 'Company figures come live from the SEC.' : '';
+    const say1 = api?.saved && !api.live ? `Company figures come from official reports, collected in ${inMonths(api.saved)}.` : api?.sec ? 'Company figures come live from the SEC.' : '';
     const say2 = looking ? 'Checking prices…' : !have.length ? 'No share prices yet.' : old ? `${old === 1 ? 'One share price is' : `${old} share prices are`} older than the last trading day, ${session()}.` : `${have.length < real.length ? 'The share prices you have' : 'All share prices'} are from the latest trading day${isFinite(at) ? `. The oldest is from ${nyTime(new Date(at))}` : `, ${session()}`}.`;
-    const late = real.filter(c => c.yearTo), say3 = late.length ? `${late.length === 1 ? `${short(late[0].name)} reports` : `${late.length} companies here report`} in full once a year, so ${late.length === 1 ? 'its figures are' : 'theirs are'} for the last full year${late.length === 1 ? `, to ${late[0].yearTo}` : `. The oldest ended on ${late.map(c => c.yearTo).sort()[0]}`}.` : '';
+    const late = real.filter(c => c.yearTo), say3 = late.length ? `${late.length === 1 ? `${short(late[0].name)} reports` : `${late.length} companies here report`} in full once a year, so ${late.length === 1 ? 'its figures are' : 'theirs are'} for the last full year${late.length === 1 ? `, to ${inMonths(late[0].yearTo)}` : `. The oldest ended in ${inMonths(late.map(c => c.yearTo).sort()[0])}`}.` : '';
     const words = [say1, say3, say2, ''].filter((x, n) => x || n === 3).join(' '), label = prices.ready() ? 'Refresh prices' : 'Fill in prices for me'; if (p.dataset.now === words + label) return; p.dataset.now = words + label; const b = document.createElement('button'); b.type = 'button'; b.className = 'link'; b.textContent = label; b.disabled = looking; b.onclick = () => prices.ready() ? freshen(true) : askKey(keyed); p.replaceChildren(words, ...(real.some(c => c.t && !homeOf(c.t)) ? [b] : []));
   }
   function picture(t, i, k) {
@@ -1886,15 +1890,15 @@ function renderBuild(view, ctx) {
     if (s.pic) { if (pic.dataset.t === 'text') { delete pic.dataset.t; pic.innerHTML = ''; } const p = s.pic(cos, t, i, k); draw(pic, p); cap.textContent = p.label; return; }
     pic.dataset.t = 'text'; pic.className = 'side'; pic.removeAttribute('role'); pic.removeAttribute('aria-label'); cap.textContent = '';
     if (s.id === 'peers') { pic.innerHTML = '<h2>A good peer</h2><ol class="rubric"><li><b>Sells the same kind of thing</b> to the same kind of customer.</li><li><b>Is a similar size.</b> A corner shop and a supermarket chain live by different rules.</li><li><b>Grows at a similar speed</b> and keeps a similar slice as profit.</li><li><b>Is listed too,</b> so it has a price to compare.</li></ol>'; return; }
-    pic.innerHTML = news?.list?.length ? `<h2>${news.kind === 'news' ? 'In the news' : 'Latest filings'}</h2><ul class="news">${news.list.map(n => `<li><a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">${esc(n.title)}</a><span>${esc(n.by)}, ${esc(n.date)}</span></li>`).join('')}</ul><p class="via">From ${esc(news.from)}</p>` : '<h2>How this goes</h2><ol class="rubric"><li><b>Pick a company</b> you want to put a value on.</li><li><b>Pick its peers,</b> four or five businesses like it.</li><li><b>Fill in seven numbers</b> for each. I look up what I can and tell you where it came from.</li><li><b>Compare the multiples</b> and save the table.</li></ol>';
+    pic.innerHTML = news?.list?.length ? `<h2>${news.kind === 'news' ? 'In the news' : 'Latest filings'}</h2><ul class="news">${news.list.map(n => `<li><a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">${esc(n.title)}</a><span>${esc(n.by)}, ${esc(inMonths(n.date))}</span></li>`).join('')}</ul><p class="via">From ${esc(news.from)}</p>` : '<h2>How this goes</h2><ol class="rubric"><li><b>Pick a company</b> you want to put a value on.</li><li><b>Pick its peers,</b> four or five businesses like it.</li><li><b>Fill in seven numbers</b> for each. I look up what I can and tell you where it came from.</li><li><b>Compare the multiples</b> and save the table.</li></ol>';
   }
   function bar() {
-    if (!sel) return; const c = cos[sel.dataset.i], k = sel.dataset.k, fx = $('fx'), mine = INPUTS.includes(k), s = srcOf(c, k), t = solveTable(cos), v = mine ? c.v[k] : t.rows[sel.dataset.i][k]; $('ref').textContent = COL[k] + (TOP + Number(sel.dataset.i));
+    if (!sel) return; const c = cos[sel.dataset.i], k = sel.dataset.k, fx = $('fx'), mine = INPUTS.includes(k), s = srcOf(c, k), t = solveTable(cos), v = mine ? c.v[k] : t.rows[sel.dataset.i][k];
     if (!mine) { const need = v == null && FROM[k].find(n => (INPUTS.includes(n) ? c.v[n] : t.rows[sel.dataset.i][n]) == null); fx.innerHTML = `<p><b>${LABEL[k]}</b> ${v === NM ? `NM, not meaningful: ${LABEL[FROM[k][1]]} is ${c.v[FROM[k][1]] < 0 ? 'below zero' : 'zero'}.` : need ? `Waiting for ${LABEL[need]}.` : WORDS[k]}</p>`; $('parts').hidden = true; return; }
-    const where = [s.label, s.period, s.date && (s.kind === 'sec' ? 'filed ' : '') + s.date].filter(Boolean).join(', ');
-    fx.innerHTML = `<p><b>${LABEL[k]}</b> ${where && has(v) ? (s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(where)}</a>` : esc(where)) + '. ' : has(v) ? '' : HINT[k] + ' '}${s.note ? `<span class="${s.flag || ''}">${esc(s.note)}</span>` : has(v) && !where ? HINT[k] : ''}</p>${has(v) && s.flag === 'check' && !s.stale ? '<button type="button" class="okay" data-do="okay">Looks right</button>' : ''}${s.kind === 'sample' ? '' : k === 'price' && c.t && !homeOf(c.t) && prices.ready() ? '<button type="button" class="okay soft" data-do="again">Refresh</button>' : `<button type="button" class="okay ${has(v) && !s.stale ? 'soft' : ''}" data-do="find">${has(v) && !s.stale ? 'Double-check' : 'Show me where'}</button>`}`;
+    const said = [s.label, s.period, s.date && (s.kind === 'sec' ? 'filed ' : '') + s.date].filter(Boolean).join(', '), where = k === 'price' ? said : inMonths(said);
+    fx.innerHTML = `<p><b>${LABEL[k]}</b> ${where && has(v) ? (s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(where)}</a>` : esc(where)) + '. ' : has(v) ? '' : HINT[k] + ' '}${s.note ? `<span class="${s.flag || ''}">${esc(k === 'price' ? s.note : inMonths(s.note))}</span>` : has(v) && !where ? HINT[k] : ''}</p>${has(v) && s.flag === 'check' && !s.stale ? '<button type="button" class="okay" data-do="okay">Looks right</button>' : ''}${s.kind === 'sample' ? '' : k === 'price' && c.t && !homeOf(c.t) && prices.ready() ? '<button type="button" class="okay soft" data-do="again">Refresh</button>' : `<button type="button" class="okay ${has(v) && !s.stale ? 'soft' : ''}" data-do="find">${has(v) && !s.stale ? 'Double-check' : 'Show me where'}</button>`}`;
     const P = $('parts'), list = s.parts || []; P.hidden = list.length < 2; if (P.hidden) return; const id = c.id + k; if (P.dataset.id === id + v) return; P.dataset.id = id + v;
-    P.innerHTML = `<details${openParts ? ' open' : ''}><summary>How this number was built</summary><table>${list.map(p => `<tr><td>${esc((p.of ? p.of + ': ' : '') + p.label)}</td><td>${p.start ? esc(p.start) + ' to ' : ''}${esc(p.end)}</td><td><a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.form)}</a></td><td>${show(k, p.v)}</td></tr>`).join('')}</table></details>`; P.firstChild.ontoggle = e => { openParts = e.target.open; };
+    P.innerHTML = `<details${openParts ? ' open' : ''}><summary>How this number was built</summary><table>${list.map(p => `<tr><td>${esc((p.of ? p.of + ': ' : '') + p.label)}</td><td>${p.start ? esc(inMonths(p.start)) + ' to ' : ''}${esc(inMonths(p.end))}</td><td><a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.form)}</a></td><td>${show(k, p.v)}</td></tr>`).join('')}</table></details>`; P.firstChild.ontoggle = e => { openParts = e.target.open; };
   }
 
   // ---------- cells ----------

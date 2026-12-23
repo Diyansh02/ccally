@@ -1,5 +1,6 @@
 // A working .xlsx, written by hand to look like CCA_Template.pdf: blue inputs, black formulas. No library, no server.
 import { INPUTS, MULTS, LABEL, MAX_ROWS, solveTable, has, fileBase } from './cca.js';
+import { inMonths } from './world.js';
 
 const NAVY = '173A6A', GREY = 'EDEDED', GOLD = 'E89A2D', YELLOW = 'FFFF00', BLUE = '0000FF', TOP = 6, LAST = TOP + MAX_ROWS - 1;
 export const COL = { name: 'A', price: 'B', shares: 'C', mcap: 'D', netDebt: 'E', ev: 'F', sales: 'G', ebitda: 'H', ebit: 'I', earn: 'J', evSales: 'K', evEbitda: 'L', evEbit: 'M', pe: 'N' };
@@ -9,7 +10,7 @@ export const NOTES = [['Blue font = user inputs'], ['Black font = formulas'], ['
 
 // One line per number: what it is, where it came from, and whether it still needs a look.
 export const STATE = s => !s || s.flag === 'missing' ? 'Missing' : s.flag === 'check' ? 'Check' : s.kind === 'you' ? 'Typed by you' : s.kind === 'sample' ? 'Sample figure' : 'OK';
-export const sourceRows = cos => cos.flatMap(c => INPUTS.map(k => { const s = c.src[k] || {}, v = c.v[k]; return { co: c.name, k, item: LABEL[k], v: has(v) ? v : null, from: s.label || '', period: s.period || '', date: s.date || '', state: has(v) ? STATE(s) : 'Missing', note: s.note || '', url: s.url || '' }; }));
+export const sourceRows = cos => cos.flatMap(c => INPUTS.map(k => { const s = c.src[k] || {}, v = c.v[k]; return { co: c.name, k, item: LABEL[k], v: has(v) ? v : null, from: s.label || '', period: inMonths(s.period), date: k === 'price' ? s.date || '' : inMonths(s.date), state: has(v) ? STATE(s) : 'Missing', note: k === 'price' ? s.note || '' : inMonths(s.note), url: s.url || '' }; }));
 
 export function buildWorkbook(cos) {
   const t = solveTable(cos), d = {}, keys = Object.keys(COL), put = (ref, v, f, s = {}) => { d[ref] = { v, f, s }; };

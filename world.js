@@ -1,8 +1,11 @@
 // Money from other countries. Companies outside the US report in their own currency, and people read prices in it, so this turns both into US dollars at one dated rate.
 // The rates are collected with the company figures (scripts/foreign.mjs). Same file in DCFella and CCAlly.
 let fx = null;
+// Dates of reports and rates are shown as a month and a year: 2026-12-18 becomes December 2026. Share prices keep their exact day, because they change every day.
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+export const inMonths = text => String(text ?? '').replace(/\b(\d{4})-(0[1-9]|1[0-2])-\d\d\b/g, (_, y, m) => `${MONTHS[m - 1]} ${y}`);
 export const setRates = r => { fx = r?.usd ? r : null; };
-export const rateLine = cur => fx?.usd[cur] ? `1 ${cur} = $${Number(fx.usd[cur].toPrecision(4))}, the ${fx.also?.[cur] ? 'Federal Reserve' : 'European Central Bank'}’s rate for ${fx.also?.[cur] || fx.on}` : '';
+export const rateLine = cur => fx?.usd[cur] ? `1 ${cur} = $${Number(fx.usd[cur].toPrecision(4))}, the ${fx.also?.[cur] ? 'Federal Reserve' : 'European Central Bank'}’s rate from ${inMonths(fx.also?.[cur] || fx.on)}` : '';
 export const canConvert = cur => cur === 'USD' || !!fx?.usd[cur];
 
 // Tickers with an ending belong to a stock exchange outside the US, such as AIR.PA for Airbus in Paris.
