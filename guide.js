@@ -31,7 +31,7 @@ export function createGuide({ getMuted, setMuted, onClose, getCompanies = () => 
 
   const p = { x: innerWidth / 2, y: innerHeight + 200, tx: 0, ty: 0, vx: 0 };
   let at = 'right', visible = false, drag = null, line = null, mood = 'calm', moodT = 0, moodAt = 0, fidget = null, fidgetT = performance.now() + 9000, petted = 0, shaken = 0, gear = '', lastFact = performance.now(), idleT = performance.now(), raf = 0, last = performance.now(), look = [0, 0], menu = false, placed = false;
-  const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const motion = matchMedia('(prefers-reduced-motion: reduce)'), reduced = () => motion.matches; // read on every frame
 
   // ---------- model ----------
   let R = null;

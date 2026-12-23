@@ -1,5 +1,5 @@
 // The landing objects: two real folders, laid out on top of DOM slots so they follow the page at any size.
-import { COLORS, INK, drawMark, studio, damp } from './kit.js';
+import { COLORS, drawMark, studio, damp } from './kit.js';
 
 const W = 2.4, H = 3.0;
 

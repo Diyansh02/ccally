@@ -8,9 +8,17 @@ const EDGE = [22.08, 139.82, 184, 238, 292, 336, 390, 439, 487, 536, 585, 631, 6
 // Helvetica in a PDF only knows Western letters.
 const latin = s => String(s ?? '').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7e×÷•$]/g, '?');
 
+let loading = null;
+// The PDF library is 420 KB and most visits never export, so it is fetched the first time it's wanted.
+export function loadPdf() {
+  return loading ??= window.jspdf ? Promise.resolve() : new Promise((ok, no) => {
+    const s = document.createElement('script'); s.src = 'vendor/jspdf.umd.min.js'; s.onload = ok;
+    s.onerror = () => { loading = null; s.remove(); no(new Error('The PDF maker didn’t load. Check your connection, then try again.')); }; document.head.append(s);
+  });
+}
+
 export function buildPdf(cos, heads, notes, sources) {
-  const lib = window.jspdf; if (!lib?.jsPDF) throw new Error('The PDF maker is still loading. Try again in a second.');
-  const doc = new lib.jsPDF({ orientation: 'landscape', unit: 'pt', format: 'letter' }), t = solveTable(cos), base = fileBase(cos[0]);
+  const doc = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'pt', format: 'letter' }), t = solveTable(cos), base = fileBase(cos[0]);
   doc.setProperties({ title: base, creator: 'CCAlly' });
   const box = (x, y, w, h, c) => { doc.setFillColor(...c); doc.rect(x, y, w, h, 'F'); };
   const fit = (s, w) => { s = latin(s); if (doc.getTextWidth(s) <= w) return s; while (s && doc.getTextWidth(s + '...') > w) s = s.slice(0, -1); return s + '...'; };
@@ -46,4 +54,4 @@ export function buildPdf(cos, heads, notes, sources) {
   });
   return { doc, name: base + '.pdf' };
 }
-export function exportTemplatePdf(...a) { const { doc, name } = buildPdf(...a); doc.save(name); return name; }
+export async function exportTemplatePdf(...a) { await loadPdf(); const { doc, name } = buildPdf(...a); doc.save(name); return name; }

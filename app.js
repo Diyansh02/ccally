@@ -1,5 +1,4 @@
 // CCAlly: two folders on a desk. Build a CCA and Learn a CCA, plus a table that needs fixing.
-import { exportTemplatePdf } from './pdf-export.js';
 import { COLORS, hasWebGL, markSvg } from './kit.js';
 import { createScene } from './scene.js';
 import { quoteLine } from './quotes.js';
@@ -10,7 +9,7 @@ import { renderFix, fixLine } from './fix.js';
 import { LESSONS } from './course.js';
 
 const view = document.getElementById('view'), canvas = document.getElementById('stage'), toastEl = document.getElementById('toast'), back = document.getElementById('back'), loader = document.getElementById('loader');
-const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const motion = matchMedia('(prefers-reduced-motion: reduce)'), reduced = () => motion.matches;
 const store = {
   get(k, d) { try { const v = localStorage.getItem('ccally.v1.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('ccally.v1.' + k, JSON.stringify(v)); } catch {} },
@@ -22,7 +21,7 @@ function toast(msg) { toastEl.textContent = msg; toastEl.hidden = false; clearTi
 
 const guide = createGuide({ getMuted: () => store.get('mute', false), setMuted: v => { store.set('mute', v); if (v) muters.forEach(f => f()); }, onClose: () => go('#hub') });
 const ctx = {
-  guide, store, toast, go, reduced, exportTemplatePdf,
+  guide, store, toast, go, reduced,
   cleanup() { leavers.forEach(f => f()); leavers = []; muters = []; }, onLeave: f => leavers.push(f), onMute: f => muters.push(f),
   speedChanged() { tint(speedColor()); scene?.setLearn(speedColor()); },
 };

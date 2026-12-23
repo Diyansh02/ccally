@@ -1,12 +1,12 @@
 // Build a CCA: the comps table, opened one sheet at a time, with a picture that moves as you type.
-import { INPUTS, MULTS, LABEL, NM, UNDER, has, solveTable, implied, show, sampleTable, parseNum, fileBase } from './cca.js';
+import { INPUTS, MULTS, LABEL, NM, UNDER, has, solveTable, implied, show, sampleTable, parseNum } from './cca.js';
 import { esc, big, draw } from './viz.js';
 import { lookup } from './lookup.js';
 import { prices, session, isFresh, nyTime } from './prices.js';
 import { findNumber, askKey, closeFind } from './find.js';
 import { readMoney, homeOf, inMonths } from './world.js';
-import { exportXlsx, COL, HEADS, NOTES, STATE, sourceRows } from './xlsx.js';
-import { exportTemplatePdf } from './pdf-export.js';
+import { exportXlsx, COL, HEADS, NOTES, sourceRows } from './xlsx.js';
+import { exportTemplatePdf, loadPdf } from './pdf-export.js';
 
 const UNIT = { price: '$', shares: 'millions', mcap: '$ millions', netDebt: '$ millions', ev: '$ millions', sales: '$ millions', ebitda: '$ millions', ebit: '$ millions', earn: '$ millions' };
 const x1 = v => v === NM ? 'NM' : has(v) ? v.toFixed(1) + 'x' : '?', short = n => String(n).replace(/[,.]?\s+(inc|corp|corporation|company|co|ltd|limited|plc|holdings?|group|technologies|technology|holding)\b\.?/gi, '').trim() || n;
@@ -120,7 +120,7 @@ export function renderBuild(view, ctx) {
     const row = view.querySelector('.sheets'), on = row.children[sheet]; row.scrollLeft = on.offsetLeft - row.offsetLeft - (row.clientWidth - on.offsetWidth) / 2;
     bench.classList.toggle('wide', wide); view.querySelector('.fx').hidden = !s.cols; $('parts').hidden = true; document.body.dataset.guide = wide ? 'lane' : 'side';
     if (s.id === 'company' || s.id === 'peers') return finder();
-    if (wide) { grid.innerHTML = full(); refresh(); return; }
+    if (wide) { loadPdf().catch(() => {}); grid.innerHTML = full(); refresh(); return; }
     if (s.id === 'range') {
       const list = implied(cos), why = x => !x.n ? 'No peer has this one yet.' : has(cos[0].v[UNDER[x.k]]) && cos[0].v[UNDER[x.k]] <= 0 ? `Its ${LABEL[UNDER[x.k]]} is not above zero, so this one can’t be used.` : `Needs ${[UNDER[x.k], 'shares', ...(x.k === 'pe' ? [] : ['netDebt'])].filter(k => !has(cos[0].v[k])).map(k => LABEL[k]).join(' and ')} for ${esc(short(cos[0].name))}.`;
       grid.innerHTML = `<table class="xl co n3 span" aria-label="What one share would be"><thead><tr class="yr"><td class="lb">If priced on</td><td>Low</td><td>Middle</td><td>High</td></tr></thead><tbody>${list.map(x => `<tr><th scope="row" class="lb">${LABEL[x.k]}</th>${has(x.mid) ? [x.lo, x.mid, x.hi].map((v, q) => `<td${q === 1 ? ' class="mid"' : ''}>${v < 0 ? 'Below $0' : usd(v)}</td>`).join('') : `<td class="hint" colspan="3">${why(x)}</td>`}</tr>`).join('')}</tbody></table><p class="off pad">Each line takes the peers’ multiple, applies it to ${esc(short(cos[0].name))}’s own numbers${list.some(x => x.k !== 'pe' && has(x.mid)) ? ', takes off net debt' : ''} and divides by its shares. ${cos.length > 4 ? 'Low and high leave out the most extreme quarter of peers at each end.' : 'Low and high are the lowest and highest peer.'}</p>`; refresh(); return;
@@ -192,7 +192,7 @@ export function renderBuild(view, ctx) {
     $('reads').textContent = s.id === 'company' ? (cos[0] ? `We’re valuing ${short(cos[0].name)}.` : 'Start with one company you’re curious about.') : s.id === 'peers' ? (cos.length > 1 ? `${cos.length - 1} ${cos.length === 2 ? 'peer' : 'peers'} so far.` : 'Pick companies that do the same thing.') : s.id === 'table' ? (left ? left + '.' : 'Every number is in. This is what your files will look like.') : s.head(cos[s.cols ? i : 0], t.rows[i], t, cos);
     stamp();
     view.querySelectorAll('[data-out]').forEach(b => { b.disabled = !cos.length; });
-    picture(t, i, k); bar();
+    picture(t, i, k); bar(t);
   }
   // Under the table: how old everything is, and one button to fix it.
   function stamp() {
@@ -210,8 +210,8 @@ export function renderBuild(view, ctx) {
     if (s.id === 'peers') { pic.innerHTML = '<h2>A good peer</h2><ol class="rubric"><li><b>Sells the same kind of thing</b> to the same kind of customer.</li><li><b>Is a similar size.</b> A corner shop and a supermarket chain live by different rules.</li><li><b>Grows at a similar speed</b> and keeps a similar slice as profit.</li><li><b>Is listed too,</b> so it has a price to compare.</li></ol>'; return; }
     pic.innerHTML = news?.list?.length ? `<h2>${news.kind === 'news' ? 'In the news' : 'Latest filings'}</h2><ul class="news">${news.list.map(n => `<li><a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">${esc(n.title)}</a><span>${esc(n.by)}, ${esc(inMonths(n.date))}</span></li>`).join('')}</ul><p class="via">From ${esc(news.from)}</p>` : '<h2>How this goes</h2><ol class="rubric"><li><b>Pick a company</b> you want to put a value on.</li><li><b>Pick its peers,</b> four or five businesses like it.</li><li><b>Fill in seven numbers</b> for each. I look up what I can and tell you where it came from.</li><li><b>Compare the multiples</b> and save the table.</li></ol>';
   }
-  function bar() {
-    if (!sel) return; const c = cos[sel.dataset.i], k = sel.dataset.k, fx = $('fx'), mine = INPUTS.includes(k), s = srcOf(c, k), t = solveTable(cos), v = mine ? c.v[k] : t.rows[sel.dataset.i][k];
+  function bar(t) {
+    if (!sel) return; const c = cos[sel.dataset.i], k = sel.dataset.k, fx = $('fx'), mine = INPUTS.includes(k), s = srcOf(c, k), v = mine ? c.v[k] : t.rows[sel.dataset.i][k];
     if (!mine) { const need = v == null && FROM[k].find(n => (INPUTS.includes(n) ? c.v[n] : t.rows[sel.dataset.i][n]) == null); fx.innerHTML = `<p><b>${LABEL[k]}</b> ${v === NM ? `NM, not meaningful: ${LABEL[FROM[k][1]]} is ${c.v[FROM[k][1]] < 0 ? 'below zero' : 'zero'}.` : need ? `Waiting for ${LABEL[need]}.` : WORDS[k]}</p>`; $('parts').hidden = true; return; }
     const said = [s.label, s.period, s.date && (s.kind === 'sec' ? 'filed ' : '') + s.date].filter(Boolean).join(', '), where = k === 'price' ? said : inMonths(said);
     fx.innerHTML = `<p><b>${LABEL[k]}</b> ${where && has(v) ? (s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(where)}</a>` : esc(where)) + '. ' : has(v) ? '' : HINT[k] + ' '}${s.note ? `<span class="${s.flag || ''}">${esc(k === 'price' ? s.note : inMonths(s.note))}</span>` : has(v) && !where ? HINT[k] : ''}</p>${has(v) && s.flag === 'check' && !s.stale ? '<button type="button" class="okay" data-do="okay">Looks right</button>' : ''}${s.kind === 'sample' ? '' : k === 'price' && c.t && !homeOf(c.t) && prices.ready() ? '<button type="button" class="okay soft" data-do="again">Refresh</button>' : `<button type="button" class="okay ${has(v) && !s.stale ? 'soft' : ''}" data-do="find">${has(v) && !s.stale ? 'Double-check' : 'Show me where'}</button>`}`;
@@ -262,10 +262,11 @@ export function renderBuild(view, ctx) {
   tabs.onkeydown = e => { const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0; if (d && SHEETS[sheet + d] && cos.length) { open(sheet + d); tabs.children[sheet].focus(); } };
 
   // ---------- saving and the tour ----------
-  function exportNow(kind) {
+  async function exportNow(kind) {
     if (!cos.length) return; const gaps = cos.reduce((n, c) => n + INPUTS.filter(k => !has(c.v[k]) || srcOf(c, k).flag === 'check').length, 0);
     try {
-      const now = cos.map(c => ({ ...c, src: { ...c.src, price: srcOf(c, 'price') } })), f = kind === 'xlsx' ? exportXlsx(now) : exportTemplatePdf(now, HEADS, NOTES, sourceRows(now)), other = kind === 'xlsx' ? ['Export PDF', 'pdf'] : ['Export Excel', 'xlsx'];
+      const now = cos.map(c => ({ ...c, src: { ...c.src, price: srcOf(c, 'price') } })), f = kind === 'xlsx' ? exportXlsx(now) : await exportTemplatePdf(now, HEADS, NOTES, sourceRows(now)), other = kind === 'xlsx' ? ['Export PDF', 'pdf'] : ['Export Excel', 'xlsx'];
+      if (gone) return;
       guide.say(`Saved as ${f}. ${gaps ? `${gaps === 1 ? 'One number is' : gaps + ' numbers are'} still marked missing or worth checking.` : kind === 'xlsx' ? 'Change a blue number and it recalculates.' : 'The pages after the table list every source.'}`, { at: 'bottom', mood: gaps ? 'think' : 'excited', actions: [{ label: other[0], fn: () => exportNow(other[1]) }, { label: 'Fix a broken one', fn: () => ctx.go('#fix') }] });
     } catch (err) { guide.react('worried'); toast(err.message || 'The file did not save. Try again.'); }
   }

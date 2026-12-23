@@ -8,18 +8,23 @@ const saved = () => { try { return localStorage.getItem(SLOT) || held; } catch {
 const keep = k => { held = k; try { if (k) localStorage.setItem(SLOT, k); else localStorage.removeItem(SLOT); } catch {} };
 
 // ---------- which trading day a price belongs to ----------
-const NY = (o, d) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', ...o }).format(d);
-export const nyDay = (d = new Date()) => NY({ year: 'numeric', month: '2-digit', day: '2-digit' }, d);
-const nyClock = d => NY({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }, d);
-export const nyTime = d => new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(d) + ' New York time';
+// Making a formatter is slow and every price asks for its day, so each is made once.
+const NY = (o, lang = 'en-CA') => new Intl.DateTimeFormat(lang, { timeZone: 'America/New_York', ...o });
+const DAY = NY({ year: 'numeric', month: '2-digit', day: '2-digit' }), CLOCK = NY({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }), STAMP = NY({ month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }, 'en-US');
+export const nyDay = (d = new Date()) => DAY.format(d);
+const nyClock = d => CLOCK.format(d);
+export const nyTime = d => STAMP.format(d) + ' New York time';
 const iso = d => d.toISOString().slice(0, 10), utc = (y, m, d) => new Date(Date.UTC(y, m, d));
 const nth = (y, m, wd, n) => { const d = utc(y, m, 1); d.setUTCDate(1 + (wd - d.getUTCDay() + 7) % 7 + (n - 1) * 7); return d; };
 const lastMon = (y, m) => { const d = utc(y, m + 1, 0); d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7); return d; };
 const goodFriday = y => { const a = y % 19, b = y / 100 | 0, c = y % 100, h = (19 * a + b - (b >> 2) - ((b - ((b + 8) / 25 | 0) + 1) / 3 | 0) + 15) % 30, l = (32 + 2 * (b % 4) + 2 * (c >> 2) - h - c % 4) % 7, m = (a + 11 * h + 22 * l) / 451 | 0, q = h + l - 7 * m + 114; return utc(y, (q / 31 | 0) - 1, q % 31 + 1 - 2); };
 // The days the New York exchanges are shut, by their usual rules. A one-off closure isn't in here.
+const shut = new Map();
 export function holidays(y) {
+  if (shut.has(y)) return shut.get(y);
   const shift = (m, d) => { const x = utc(y, m, d), w = x.getUTCDay(); if (w === 6) x.setUTCDate(d - 1); if (w === 0) x.setUTCDate(d + 1); return x; }, first = utc(y, 0, 1);
-  return new Set([...(first.getUTCDay() === 6 ? [] : [shift(0, 1)]), nth(y, 0, 1, 3), nth(y, 1, 1, 3), goodFriday(y), lastMon(y, 4), shift(5, 19), shift(6, 4), nth(y, 8, 1, 1), nth(y, 10, 4, 4), shift(11, 25)].map(iso));
+  const days = new Set([...(first.getUTCDay() === 6 ? [] : [shift(0, 1)]), nth(y, 0, 1, 3), nth(y, 1, 1, 3), goodFriday(y), lastMon(y, 4), shift(5, 19), shift(6, 4), nth(y, 8, 1, 1), nth(y, 10, 4, 4), shift(11, 25)].map(iso));
+  shut.set(y, days); return days;
 }
 // The latest day the market has opened on, as New York sees it.
 export function session(now = new Date()) {

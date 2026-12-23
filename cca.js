@@ -37,8 +37,10 @@ export function implied(cos) {
   });
 }
 
+// Making a formatter is slow and every cell needs one, so each is made once.
+const formats = {}, format = d => formats[d] ||= new Intl.NumberFormat('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 // Rounds the way a spreadsheet does: halves go up, and 2154690.4999999997 is a half.
-export function fixed(v, d) { const p = 10 ** d, n = Math.round(Number((Math.abs(v) * p).toPrecision(14))) / p; return n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }); }
+export function fixed(v, d) { const p = 10 ** d, n = Math.round(Number((Math.abs(v) * p).toPrecision(14))) / p; return format(d).format(n); }
 const paren = (v, d) => { const t = fixed(v, d); return v < 0 && /[1-9]/.test(t) ? `(${t})` : t; };
 export const show = (k, v) => v == null ? '' : v === NM ? NM : MULTS.includes(k) ? (v < 0 ? '-' : '') + fixed(v, 1) + 'x' : paren(v, k === 'price' ? 2 : 1);
 

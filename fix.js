@@ -89,7 +89,7 @@ export function renderFix(view, ctx, level) {
     const A = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key], ks = ['name', ...g.cols];
     if (A) { e.preventDefault(); select(Math.max(0, Math.min(g.cos.length - 1, at[0] + A[0])), ks[Math.max(0, Math.min(ks.length - 1, ks.indexOf(at[1]) + A[1]))], true); } else if (e.key === 'Enter') { e.preventDefault(); ($('a') || $('out'))?.focus(); }
   });
-  view.querySelector('.fixer').addEventListener('click', e => { const b = e.target.closest('.jump'); if (b) { $(b.dataset.to).scrollIntoView({ block: b.dataset.to === 'file' ? 'start' : 'center', behavior: ctx.reduced ? 'auto' : 'smooth' }); } });
+  view.querySelector('.fixer').addEventListener('click', e => { const b = e.target.closest('.jump'); if (b) { $(b.dataset.to).scrollIntoView({ block: b.dataset.to === 'file' ? 'start' : 'center', behavior: ctx.reduced() ? 'auto' : 'smooth' }); } });
   $('fix').addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); grid.querySelector('.sel')?.focus(); } });
   const tabs = view.querySelector('.sheets'); tabs.onclick = e => { const b = e.target.closest('[data-l]'); if (b) Number(b.dataset.l) === lv ? fresh() : ctx.go('#fix/' + b.dataset.l); };
   tabs.onkeydown = e => { const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0; if (d && LEVELS[lv - 1 + d]) ctx.go('#fix/' + (lv + d)); };

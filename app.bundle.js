@@ -40,8 +40,10 @@ function implied(cos) {
   });
 }
 
+// Making a formatter is slow and every cell needs one, so each is made once.
+const formats = {}, format = d => formats[d] ||= new Intl.NumberFormat('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 // Rounds the way a spreadsheet does: halves go up, and 2154690.4999999997 is a half.
-function fixed(v, d) { const p = 10 ** d, n = Math.round(Number((Math.abs(v) * p).toPrecision(14))) / p; return n.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }); }
+function fixed(v, d) { const p = 10 ** d, n = Math.round(Number((Math.abs(v) * p).toPrecision(14))) / p; return format(d).format(n); }
 const paren = (v, d) => { const t = fixed(v, d); return v < 0 && /[1-9]/.test(t) ? `(${t})` : t; };
 const show = (k, v) => v == null ? '' : v === NM ? NM : MULTS.includes(k) ? (v < 0 ? '-' : '') + fixed(v, 1) + 'x' : paren(v, k === 'price' ? 2 : 1);
 
@@ -77,7 +79,7 @@ function parseNum(raw, scaled = false) {
 return { INPUTS, MULTS, LABEL, MAX_ROWS, NM, has, solveRow, average, median, solveTable, UNDER, implied, fixed, show, sampleTable, fileBase, parseNum };
 })();
 
-const { buildPdf, exportTemplatePdf } = (() => {
+const { loadPdf, buildPdf, exportTemplatePdf } = (() => {
 // The PDF: page one is CCA_Template.pdf, redrawn from its own measurements. The pages after it say where each number came from.
 // The template is set in Calibri, which can't be shipped with the site, so Helvetica stands in at a size that fits the same columns.
 
@@ -86,9 +88,17 @@ const L = 22.08, WIDE = 742.68, KEYS = ['name', 'price', 'shares', 'mcap', 'netD
 const EDGE = [22.08, 139.82, 184, 238, 292, 336, 390, 439, 487, 536, 585, 631, 679, 723, 764.76]; // column edges, in points
 // Helvetica in a PDF only knows Western letters.
 const latin = s => String(s ?? '').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7e×÷•$]/g, '?');
+
+let loading = null;
+// The PDF library is 420 KB and most visits never export, so it is fetched the first time it's wanted.
+function loadPdf() {
+  return loading ??= window.jspdf ? Promise.resolve() : new Promise((ok, no) => {
+    const s = document.createElement('script'); s.src = 'vendor/jspdf.umd.min.js'; s.onload = ok;
+    s.onerror = () => { loading = null; s.remove(); no(new Error('The PDF maker didn’t load. Check your connection, then try again.')); }; document.head.append(s);
+  });
+}
 function buildPdf(cos, heads, notes, sources) {
-  const lib = window.jspdf; if (!lib?.jsPDF) throw new Error('The PDF maker is still loading. Try again in a second.');
-  const doc = new lib.jsPDF({ orientation: 'landscape', unit: 'pt', format: 'letter' }), t = solveTable(cos), base = fileBase(cos[0]);
+  const doc = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'pt', format: 'letter' }), t = solveTable(cos), base = fileBase(cos[0]);
   doc.setProperties({ title: base, creator: 'CCAlly' });
   const box = (x, y, w, h, c) => { doc.setFillColor(...c); doc.rect(x, y, w, h, 'F'); };
   const fit = (s, w) => { s = latin(s); if (doc.getTextWidth(s) <= w) return s; while (s && doc.getTextWidth(s + '...') > w) s = s.slice(0, -1); return s + '...'; };
@@ -124,9 +134,9 @@ function buildPdf(cos, heads, notes, sources) {
   });
   return { doc, name: base + '.pdf' };
 }
-function exportTemplatePdf(...a) { const { doc, name } = buildPdf(...a); doc.save(name); return name; }
+async function exportTemplatePdf(...a) { await loadPdf(); const { doc, name } = buildPdf(...a); doc.save(name); return name; }
 
-return { buildPdf, exportTemplatePdf };
+return { loadPdf, buildPdf, exportTemplatePdf };
 })();
 
 const { COL, HEADS, NOTES, STATE, sourceRows, buildWorkbook, toXlsx, exportXlsx } = (() => {
@@ -697,7 +707,7 @@ function createGuide({ getMuted, setMuted, onClose, getCompanies = () => ({}) })
 
   const p = { x: innerWidth / 2, y: innerHeight + 200, tx: 0, ty: 0, vx: 0 };
   let at = 'right', visible = false, drag = null, line = null, mood = 'calm', moodT = 0, moodAt = 0, fidget = null, fidgetT = performance.now() + 9000, petted = 0, shaken = 0, gear = '', lastFact = performance.now(), idleT = performance.now(), raf = 0, last = performance.now(), look = [0, 0], menu = false, placed = false;
-  const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const motion = matchMedia('(prefers-reduced-motion: reduce)'), reduced = () => motion.matches; // read on every frame
 
   // ---------- model ----------
   let R = null;
@@ -1208,18 +1218,23 @@ const saved = () => { try { return localStorage.getItem(SLOT) || held; } catch {
 const keep = k => { held = k; try { if (k) localStorage.setItem(SLOT, k); else localStorage.removeItem(SLOT); } catch {} };
 
 // ---------- which trading day a price belongs to ----------
-const NY = (o, d) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', ...o }).format(d);
-const nyDay = (d = new Date()) => NY({ year: 'numeric', month: '2-digit', day: '2-digit' }, d);
-const nyClock = d => NY({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }, d);
-const nyTime = d => new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(d) + ' New York time';
+// Making a formatter is slow and every price asks for its day, so each is made once.
+const NY = (o, lang = 'en-CA') => new Intl.DateTimeFormat(lang, { timeZone: 'America/New_York', ...o });
+const DAY = NY({ year: 'numeric', month: '2-digit', day: '2-digit' }), CLOCK = NY({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }), STAMP = NY({ month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }, 'en-US');
+const nyDay = (d = new Date()) => DAY.format(d);
+const nyClock = d => CLOCK.format(d);
+const nyTime = d => STAMP.format(d) + ' New York time';
 const iso = d => d.toISOString().slice(0, 10), utc = (y, m, d) => new Date(Date.UTC(y, m, d));
 const nth = (y, m, wd, n) => { const d = utc(y, m, 1); d.setUTCDate(1 + (wd - d.getUTCDay() + 7) % 7 + (n - 1) * 7); return d; };
 const lastMon = (y, m) => { const d = utc(y, m + 1, 0); d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7); return d; };
 const goodFriday = y => { const a = y % 19, b = y / 100 | 0, c = y % 100, h = (19 * a + b - (b >> 2) - ((b - ((b + 8) / 25 | 0) + 1) / 3 | 0) + 15) % 30, l = (32 + 2 * (b % 4) + 2 * (c >> 2) - h - c % 4) % 7, m = (a + 11 * h + 22 * l) / 451 | 0, q = h + l - 7 * m + 114; return utc(y, (q / 31 | 0) - 1, q % 31 + 1 - 2); };
 // The days the New York exchanges are shut, by their usual rules. A one-off closure isn't in here.
+const shut = new Map();
 function holidays(y) {
+  if (shut.has(y)) return shut.get(y);
   const shift = (m, d) => { const x = utc(y, m, d), w = x.getUTCDay(); if (w === 6) x.setUTCDate(d - 1); if (w === 0) x.setUTCDate(d + 1); return x; }, first = utc(y, 0, 1);
-  return new Set([...(first.getUTCDay() === 6 ? [] : [shift(0, 1)]), nth(y, 0, 1, 3), nth(y, 1, 1, 3), goodFriday(y), lastMon(y, 4), shift(5, 19), shift(6, 4), nth(y, 8, 1, 1), nth(y, 10, 4, 4), shift(11, 25)].map(iso));
+  const days = new Set([...(first.getUTCDay() === 6 ? [] : [shift(0, 1)]), nth(y, 0, 1, 3), nth(y, 1, 1, 3), goodFriday(y), lastMon(y, 4), shift(5, 19), shift(6, 4), nth(y, 8, 1, 1), nth(y, 10, 4, 4), shift(11, 25)].map(iso));
+  shut.set(y, days); return days;
 }
 // The latest day the market has opened on, as New York sees it.
 function session(now = new Date()) {
@@ -1802,7 +1817,7 @@ function renderBuild(view, ctx) {
     const row = view.querySelector('.sheets'), on = row.children[sheet]; row.scrollLeft = on.offsetLeft - row.offsetLeft - (row.clientWidth - on.offsetWidth) / 2;
     bench.classList.toggle('wide', wide); view.querySelector('.fx').hidden = !s.cols; $('parts').hidden = true; document.body.dataset.guide = wide ? 'lane' : 'side';
     if (s.id === 'company' || s.id === 'peers') return finder();
-    if (wide) { grid.innerHTML = full(); refresh(); return; }
+    if (wide) { loadPdf().catch(() => {}); grid.innerHTML = full(); refresh(); return; }
     if (s.id === 'range') {
       const list = implied(cos), why = x => !x.n ? 'No peer has this one yet.' : has(cos[0].v[UNDER[x.k]]) && cos[0].v[UNDER[x.k]] <= 0 ? `Its ${LABEL[UNDER[x.k]]} is not above zero, so this one can’t be used.` : `Needs ${[UNDER[x.k], 'shares', ...(x.k === 'pe' ? [] : ['netDebt'])].filter(k => !has(cos[0].v[k])).map(k => LABEL[k]).join(' and ')} for ${esc(short(cos[0].name))}.`;
       grid.innerHTML = `<table class="xl co n3 span" aria-label="What one share would be"><thead><tr class="yr"><td class="lb">If priced on</td><td>Low</td><td>Middle</td><td>High</td></tr></thead><tbody>${list.map(x => `<tr><th scope="row" class="lb">${LABEL[x.k]}</th>${has(x.mid) ? [x.lo, x.mid, x.hi].map((v, q) => `<td${q === 1 ? ' class="mid"' : ''}>${v < 0 ? 'Below $0' : usd(v)}</td>`).join('') : `<td class="hint" colspan="3">${why(x)}</td>`}</tr>`).join('')}</tbody></table><p class="off pad">Each line takes the peers’ multiple, applies it to ${esc(short(cos[0].name))}’s own numbers${list.some(x => x.k !== 'pe' && has(x.mid)) ? ', takes off net debt' : ''} and divides by its shares. ${cos.length > 4 ? 'Low and high leave out the most extreme quarter of peers at each end.' : 'Low and high are the lowest and highest peer.'}</p>`; refresh(); return;
@@ -1874,7 +1889,7 @@ function renderBuild(view, ctx) {
     $('reads').textContent = s.id === 'company' ? (cos[0] ? `We’re valuing ${short(cos[0].name)}.` : 'Start with one company you’re curious about.') : s.id === 'peers' ? (cos.length > 1 ? `${cos.length - 1} ${cos.length === 2 ? 'peer' : 'peers'} so far.` : 'Pick companies that do the same thing.') : s.id === 'table' ? (left ? left + '.' : 'Every number is in. This is what your files will look like.') : s.head(cos[s.cols ? i : 0], t.rows[i], t, cos);
     stamp();
     view.querySelectorAll('[data-out]').forEach(b => { b.disabled = !cos.length; });
-    picture(t, i, k); bar();
+    picture(t, i, k); bar(t);
   }
   // Under the table: how old everything is, and one button to fix it.
   function stamp() {
@@ -1892,8 +1907,8 @@ function renderBuild(view, ctx) {
     if (s.id === 'peers') { pic.innerHTML = '<h2>A good peer</h2><ol class="rubric"><li><b>Sells the same kind of thing</b> to the same kind of customer.</li><li><b>Is a similar size.</b> A corner shop and a supermarket chain live by different rules.</li><li><b>Grows at a similar speed</b> and keeps a similar slice as profit.</li><li><b>Is listed too,</b> so it has a price to compare.</li></ol>'; return; }
     pic.innerHTML = news?.list?.length ? `<h2>${news.kind === 'news' ? 'In the news' : 'Latest filings'}</h2><ul class="news">${news.list.map(n => `<li><a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">${esc(n.title)}</a><span>${esc(n.by)}, ${esc(inMonths(n.date))}</span></li>`).join('')}</ul><p class="via">From ${esc(news.from)}</p>` : '<h2>How this goes</h2><ol class="rubric"><li><b>Pick a company</b> you want to put a value on.</li><li><b>Pick its peers,</b> four or five businesses like it.</li><li><b>Fill in seven numbers</b> for each. I look up what I can and tell you where it came from.</li><li><b>Compare the multiples</b> and save the table.</li></ol>';
   }
-  function bar() {
-    if (!sel) return; const c = cos[sel.dataset.i], k = sel.dataset.k, fx = $('fx'), mine = INPUTS.includes(k), s = srcOf(c, k), t = solveTable(cos), v = mine ? c.v[k] : t.rows[sel.dataset.i][k];
+  function bar(t) {
+    if (!sel) return; const c = cos[sel.dataset.i], k = sel.dataset.k, fx = $('fx'), mine = INPUTS.includes(k), s = srcOf(c, k), v = mine ? c.v[k] : t.rows[sel.dataset.i][k];
     if (!mine) { const need = v == null && FROM[k].find(n => (INPUTS.includes(n) ? c.v[n] : t.rows[sel.dataset.i][n]) == null); fx.innerHTML = `<p><b>${LABEL[k]}</b> ${v === NM ? `NM, not meaningful: ${LABEL[FROM[k][1]]} is ${c.v[FROM[k][1]] < 0 ? 'below zero' : 'zero'}.` : need ? `Waiting for ${LABEL[need]}.` : WORDS[k]}</p>`; $('parts').hidden = true; return; }
     const said = [s.label, s.period, s.date && (s.kind === 'sec' ? 'filed ' : '') + s.date].filter(Boolean).join(', '), where = k === 'price' ? said : inMonths(said);
     fx.innerHTML = `<p><b>${LABEL[k]}</b> ${where && has(v) ? (s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(where)}</a>` : esc(where)) + '. ' : has(v) ? '' : HINT[k] + ' '}${s.note ? `<span class="${s.flag || ''}">${esc(k === 'price' ? s.note : inMonths(s.note))}</span>` : has(v) && !where ? HINT[k] : ''}</p>${has(v) && s.flag === 'check' && !s.stale ? '<button type="button" class="okay" data-do="okay">Looks right</button>' : ''}${s.kind === 'sample' ? '' : k === 'price' && c.t && !homeOf(c.t) && prices.ready() ? '<button type="button" class="okay soft" data-do="again">Refresh</button>' : `<button type="button" class="okay ${has(v) && !s.stale ? 'soft' : ''}" data-do="find">${has(v) && !s.stale ? 'Double-check' : 'Show me where'}</button>`}`;
@@ -1944,10 +1959,11 @@ function renderBuild(view, ctx) {
   tabs.onkeydown = e => { const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0; if (d && SHEETS[sheet + d] && cos.length) { open(sheet + d); tabs.children[sheet].focus(); } };
 
   // ---------- saving and the tour ----------
-  function exportNow(kind) {
+  async function exportNow(kind) {
     if (!cos.length) return; const gaps = cos.reduce((n, c) => n + INPUTS.filter(k => !has(c.v[k]) || srcOf(c, k).flag === 'check').length, 0);
     try {
-      const now = cos.map(c => ({ ...c, src: { ...c.src, price: srcOf(c, 'price') } })), f = kind === 'xlsx' ? exportXlsx(now) : exportTemplatePdf(now, HEADS, NOTES, sourceRows(now)), other = kind === 'xlsx' ? ['Export PDF', 'pdf'] : ['Export Excel', 'xlsx'];
+      const now = cos.map(c => ({ ...c, src: { ...c.src, price: srcOf(c, 'price') } })), f = kind === 'xlsx' ? exportXlsx(now) : await exportTemplatePdf(now, HEADS, NOTES, sourceRows(now)), other = kind === 'xlsx' ? ['Export PDF', 'pdf'] : ['Export Excel', 'xlsx'];
+      if (gone) return;
       guide.say(`Saved as ${f}. ${gaps ? `${gaps === 1 ? 'One number is' : gaps + ' numbers are'} still marked missing or worth checking.` : kind === 'xlsx' ? 'Change a blue number and it recalculates.' : 'The pages after the table list every source.'}`, { at: 'bottom', mood: gaps ? 'think' : 'excited', actions: [{ label: other[0], fn: () => exportNow(other[1]) }, { label: 'Fix a broken one', fn: () => ctx.go('#fix') }] });
     } catch (err) { guide.react('worried'); toast(err.message || 'The file did not save. Try again.'); }
   }
@@ -2167,7 +2183,7 @@ function renderFix(view, ctx, level) {
     const A = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key], ks = ['name', ...g.cols];
     if (A) { e.preventDefault(); select(Math.max(0, Math.min(g.cos.length - 1, at[0] + A[0])), ks[Math.max(0, Math.min(ks.length - 1, ks.indexOf(at[1]) + A[1]))], true); } else if (e.key === 'Enter') { e.preventDefault(); ($('a') || $('out'))?.focus(); }
   });
-  view.querySelector('.fixer').addEventListener('click', e => { const b = e.target.closest('.jump'); if (b) { $(b.dataset.to).scrollIntoView({ block: b.dataset.to === 'file' ? 'start' : 'center', behavior: ctx.reduced ? 'auto' : 'smooth' }); } });
+  view.querySelector('.fixer').addEventListener('click', e => { const b = e.target.closest('.jump'); if (b) { $(b.dataset.to).scrollIntoView({ block: b.dataset.to === 'file' ? 'start' : 'center', behavior: ctx.reduced() ? 'auto' : 'smooth' }); } });
   $('fix').addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); grid.querySelector('.sel')?.focus(); } });
   const tabs = view.querySelector('.sheets'); tabs.onclick = e => { const b = e.target.closest('[data-l]'); if (b) Number(b.dataset.l) === lv ? fresh() : ctx.go('#fix/' + b.dataset.l); };
   tabs.onkeydown = e => { const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0; if (d && LEVELS[lv - 1 + d]) ctx.go('#fix/' + (lv + d)); };
@@ -2187,9 +2203,8 @@ return { fixLine, renderFix };
 
 
 
-
 const view = document.getElementById('view'), canvas = document.getElementById('stage'), toastEl = document.getElementById('toast'), back = document.getElementById('back'), loader = document.getElementById('loader');
-const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const motion = matchMedia('(prefers-reduced-motion: reduce)'), reduced = () => motion.matches;
 const store = {
   get(k, d) { try { const v = localStorage.getItem('ccally.v1.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('ccally.v1.' + k, JSON.stringify(v)); } catch {} },
@@ -2201,7 +2216,7 @@ function toast(msg) { toastEl.textContent = msg; toastEl.hidden = false; clearTi
 
 const guide = createGuide({ getMuted: () => store.get('mute', false), setMuted: v => { store.set('mute', v); if (v) muters.forEach(f => f()); }, onClose: () => go('#hub') });
 const ctx = {
-  guide, store, toast, go, reduced, exportTemplatePdf,
+  guide, store, toast, go, reduced,
   cleanup() { leavers.forEach(f => f()); leavers = []; muters = []; }, onLeave: f => leavers.push(f), onMute: f => muters.push(f),
   speedChanged() { tint(speedColor()); scene?.setLearn(speedColor()); },
 };
