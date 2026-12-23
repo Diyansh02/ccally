@@ -1,6 +1,7 @@
 // Today's share price, looked up with the reader's own free Finnhub key. Used by lookup.js, find.js and the builder. Same file in DCFella and CCAlly.
 // The key stays in this browser (or in the Mac's Keychain) and goes to finnhub.io only. No price is ever saved into the site's own files.
 import { native } from './native.js';
+import { toFacts } from './filings.js';
 
 const SLOT = 'finnhub.key', HOST = 'https://finnhub.io/api/v1/'; let held = '', mac = false;
 const saved = () => { try { return localStorage.getItem(SLOT) || held; } catch { return held; } };
@@ -49,6 +50,10 @@ export const prices = {
     let q; if (native.here) { const n = await native.quote(t); q = { price: n.price, date: n.date, at: n.at || null }; } else { if (!saved()) throw new Error('Add your free Finnhub key to fill this in.'); q = read(await ask(`quote?symbol=${sym(t)}`, saved()), t); }
     recent.set(t, { ...q, got: Date.now() }); return q;
   },
+  // The company's own reports, asked for with the reader's key. Works for any company that files 10-Ks, in the browser only.
+  filings: () => !native.here && !!saved(),
+  async filed(t) { const k = saved(), s = sym(t), [q, a, p] = await Promise.all([ask(`stock/financials-reported?symbol=${s}&freq=quarterly`, k), ask(`stock/financials-reported?symbol=${s}&freq=annual`, k), ask(`stock/profile2?symbol=${s}`, k)]); const got = toFacts(q?.data, a?.data, p || {}); if (!got) throw new Error(`Finnhub has no US reports for ${t}. Type its numbers instead, and I’ll show you where to look.`); return got; },
+  async find(q) { const r = await ask(`search?q=${encodeURIComponent(q)}&exchange=US`, saved()), up = q.trim().toUpperCase(); return (r?.result || []).filter(x => /^[A-Z][A-Z.]{0,6}$/.test(x.symbol || '') && /common stock|reit|adr|^$/i.test(x.type || '')).slice(0, 6).map(x => ({ t: x.symbol.replace(/\./g, '-'), name: String(x.description || x.symbol).slice(0, 80).toLowerCase().replace(/(^|[\s\-&.(])([a-z])/g, (_, a, b) => a + b.toUpperCase()), exact: x.symbol === up })); },
   // How much the share has moved with the market, as Finnhub measures it. Quietly nothing if it isn't there.
   async beta(t) { try { const b = native.here ? await native.beta(t) : (await ask(`stock/metric?symbol=${sym(t)}&metric=all`, saved())).metric?.beta; return b > 0 && b < 4 ? Math.round(b * 100) / 100 : null; } catch { return null; } },
 };

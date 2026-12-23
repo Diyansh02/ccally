@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { shareRatio, readInstance, toUsNames } from '../scripts/foreign.mjs';
-import { readReport, shapeReport } from '../scripts/europe.mjs';
 import { fromFacts } from '../server/edgar.mjs';
 import { setRates, readMoney, inDollars, homeOf } from '../world.js';
 import { search, sameField } from '../lookup.js';
@@ -27,14 +26,7 @@ const plain = xml.replace('decimals="-6">500000<', 'decimals="-6">500000000<'), 
 near(shares(plain.replace('>495000000<', '>49500000<').replace('</xbrl>', f('NumberOfSharesOutstanding', 'i', 495e6, 'n') + '</xbrl>')), 500, 'mistyped cover');
 near(shares(plain.replace('>495000000<', '>800000000<')), 800, 'many new shares by the end of the year');
 
-// a European report: the same facts in another shape, dates that end at midnight, and no share count, only profit for each share
-const eu = (extra = {}, end = '2026-01-01') => { const at = `${end}T00:00:00`, yr = `2025-01-01T00:00:00/${at}`, x = (t, v, period = yr, unit = 'iso4217:EUR', more = {}) => ({ value: String(v), dimensions: { concept: 'ifrs-full:' + t, entity: 'x', period, unit, ...more } }), v = { Revenue: 1000e6, ProfitLossFromOperatingActivities: 200e6, ProfitLossAttributableToOwnersOfParent: 150e6, AdjustmentsForDepreciationAndAmortisationExpense: 50e6, eps: 3, ...extra };
-  return { facts: { a: x('Revenue', v.Revenue), part: x('Revenue', 700e6, yr, 'iso4217:EUR', { 'x:Part': 'x:A' }), b: x('ProfitLossFromOperatingActivities', v.ProfitLossFromOperatingActivities), c: x('ProfitLossAttributableToOwnersOfParent', v.ProfitLossAttributableToOwnersOfParent), d: x('AdjustmentsForDepreciationAndAmortisationExpense', 50e6), e: x('DilutedEarningsLossPerShare', v.eps, yr, 'iso4217:EUR/xbrli:shares'), f: x('Assets', 3000e6, at), g: x('CashAndCashEquivalents', 100e6, at), h: x('LongtermBorrowings', 400e6, at) } }; };
-const euro = (...a) => { const r = shapeReport(readReport(eu(...a)), doc); return { r, ...fromFacts(r.facts, '2026-12-22', r.pages) }; }, E = euro();
-assert.equal(E.r.cur, 'EUR'); assert.equal(E.r.ref, '2025-12-31', 'midnight belongs to the day before'); near(E.v.sales, 1000, 'not the part'); near(E.v.ebitda, 250); near(E.v.netDebt, 300); near(E.v.shares, 50, 'profit divided by profit a share'); assert.match(E.r.hints.shares, /Worked out/);
-assert.equal(euro({ ProfitLossAttributableToOwnersOfParent: 5e6, eps: 0.03 }).v.shares ?? null, null, 'too rough to state');
 assert.deepEqual(homeOf('AIR.PA'), { city: 'Paris', cur: 'EUR' }); assert.equal(homeOf('BRK.B'), null); assert.equal(homeOf('TM'), null);
-const places = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, '../scripts/europe.json'), 'utf8')); assert.equal(new Set(Object.values(places).map(x => x[0])).size, Object.keys(places).length, 'one report a company'); for (const [lei, [t]] of Object.entries(places)) { assert.match(lei, /^[A-Z0-9]{20}$/); assert.ok(homeOf(t), t); }
 
 // money typed or reported in another currency
 assert.equal(readMoney('€5'), null, 'no rates yet'); setRates({ on: '2026-12-22', usd: { USD: 1, EUR: 1.1, GBP: 1.3, JPY: 0.006 } });

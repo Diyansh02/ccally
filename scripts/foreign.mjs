@@ -167,10 +167,8 @@ export async function makeWorld({ app, root, turn, more = async () => ({}), want
   const sec = async (u, as = 'text', headers = {}) => { for (let n = 0; ; n++) { await lane(); try { const r = await fetch(u, { headers: { 'User-Agent': `${app} ${who}`, ...headers }, redirect: 'error', signal: AbortSignal.timeout(90000) }); if (r.ok) return await r[as](); if (r.status === 404 || n > 2) throw Object.assign(new Error(`SEC answered ${r.status}`), { final: true }); } catch (e) { if (e.final || n > 2) throw e; } await new Promise(r => setTimeout(r, 1500 * (n + 1))); } };
   const data = path.join(root, 'data'), dir = path.join(data, 'w'), read = (f, no) => { try { return JSON.parse(fs.readFileSync(path.join(data, f), 'utf8')); } catch { return no; } }, was = read('world.json', { list: [] }), us = read('index.json').list, ind = read('industry.json'), fx = await rates();
   const old = new Map(was.list.map(c => [c.t, read(`w/${c.t}.json`)]).filter(x => x[1])), have = new Map([...old].map(([t, c]) => [t, c.accn])), got = await collectForeign({ sec, want, skip: new Set(us.map(c => c.cik)), keep: process.env.FOREIGN_CACHE || path.join(root, '.cache/foreign'), have }), taken = new Set(us.map(c => c.t)), done = [], no = {};
-  // then Europe's own reports, for companies the SEC doesn't have. If that site is down, last time's stay.
-  const again = t => { const c = old.get(t), row = was.list.find(r => r.t === t); if (c && row) got.push({ ...row, field: row.g, accn: c.accn, same: 1 }); };
-  try { const { collectEurope } = await import('./europe.mjs'), eu = await collectEurope({ keep: process.env.EUROPE_CACHE || path.join(root, '.cache/europe'), have, taken: new Set([...us, ...got].map(c => plainName(c.name))) }); got.push(...eu); eu.late.forEach(again); }
-  catch (e) { console.log('Europe kept from last time: ' + e.message); for (const [t, c] of old) if (typeof c.cik === 'string') again(t); }
+  // European companies collected earlier (their ids are not SEC numbers) stay as they are
+  for (const [t, c] of old) { const row = was.list.find(r => r.t === t); if (typeof c.cik === 'string' && row) got.push({ ...row, field: row.g, accn: c.accn, same: 1 }); }
   const drop = (why, t) => { (no[why] ||= []).push(t); };
   for (const c of got) {
     if (taken.has(c.t)) { drop('already in the US list', c.t); continue; } if (!c.same && !fx.usd[c.cur]) { drop('no exchange rate', c.t + ' ' + c.cur); continue; }

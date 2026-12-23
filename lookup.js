@@ -3,6 +3,7 @@
 // In the Mac app: the same saved figures, plus live SEC figures. Prices come from the reader's own Finnhub key, in either place.
 import { native } from './native.js';
 import { prices } from './prices.js';
+import { SAY } from './filings.js';
 import { setRates, inDollars, homeOf } from './world.js';
 import { fromFacts, latest } from './server/edgar.mjs';
 import { statementPages, readStatement } from './server/statements.mjs';
@@ -10,7 +11,7 @@ import { statementPages, readStatement } from './server/statements.mjs';
 let mode = null, index = null, world = null, helped = false, can = { sec: false, finnhub: false };
 const json = async url => { const r = await fetch(url); if (!r.ok) throw new Error('missing'); return r.json(); };
 const plain = s => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-const files = new Map(), abroad = t => !!index?.list.find(c => c.t === t)?.w, company = t => { if (!files.has(t)) files.set(t, json(`data/${abroad(t) ? 'w' : 'c'}/${encodeURIComponent(t)}.json`).then(inDollars).catch(e => { files.delete(t); throw e; })); return files.get(t); };
+const files = new Map(), abroad = t => !!index?.list.find(c => c.t === t)?.w, company = t => { if (index && !index.list.some(c => c.t === t && !c.mine)) return Promise.reject(new Error('missing')); if (!files.has(t)) files.set(t, json(`data/${abroad(t) ? 'w' : 'c'}/${encodeURIComponent(t)}.json`).then(inDollars).catch(e => { files.delete(t); throw e; })); return files.get(t); };
 
 async function helper(what, q) {
   const LOST = 'CCAlly’s helper isn’t running, so I can’t look anything up.'; let r;
@@ -43,6 +44,16 @@ async function live(t) {
   if (now[0]) Object.assign(now[0], { form: l.form, filed: l.filed }); if (year[0]) year[0].form = '10-K';
   return { ...hit, ...fromFacts(facts, undefined, { cash: now[0], balance: now[1], year: year[0] }) };
 }
+// The reader's own key can fetch any US company's reports. The saved copy wins unless the key has a newer report.
+const ageOf = d => d ? (Date.now() - Date.parse(d)) / 864e5 : Infinity;
+async function keyed(t) {
+  const x = await prices.filed(t), g = fromFacts(x.facts, undefined, x.pages), have = index?.list.find(c => c.t === t); if (ageOf(g.ref) > 200) throw new Error(`Finnhub’s newest report for ${t} is too old to use. Type its numbers instead.`);
+  const doubt = (k, note) => { if (g.v[k] != null) { g.src[k].flag = 'check'; g.src[k].note = `${note} ${g.src[k].note || ''}`.trim(); } };
+  if (x.oddDebt) { g.v.netDebt = null; g.src.netDebt = { ...g.src.netDebt, flag: 'missing', note: SAY.debt, bridge: undefined, parts: undefined }; }
+  if (x.sold) ['sales', 'ebitda', 'ebit'].forEach(k => doubt(k, SAY.sold));
+  if (g.v.shares != null && (x.rough || g.src.shares.tag === 'EntityCommonStockSharesOutstanding')) { g.src.shares.flag = 'check'; g.src.shares.note = SAY.shares(x.rough); if (x.rough) g.src.shares.period = 'latest count'; g.src.shares.parts?.forEach(p => { if (/cover/.test(p.label) || x.rough) p.label = 'Latest share count, from Finnhub'; }); }
+  if (!have && index) index.list.push({ t, name: x.name || t, cik: x.cik, s: g.v.sales || 0, mine: 1 }); return { t, name: have?.name || x.name || t, cik: x.cik, ...g };
+}
 // Peers by a wider net: the same industry in NYU Stern's grouping, closest in yearly sales, from the companies we have figures for.
 let groups = null;
 export function sameField(ind, list, t, n = 8) {
@@ -61,8 +72,9 @@ export async function lookup(what, q = {}) {
   if (what === 'peers') return peers(q.t);
   if (what === 'company' && abroad(q.t)) return company(q.t); // the live lookup can't read these yearly reports
   if (mode === 'live' && !abroad(q.t)) return helper(what, q);
-  if (what === 'search') return { list: search(index.list, q.q || '') };
-  let why = 'This company isn’t in the free SEC set.'; if (what === 'company' && can.sec) { try { return await live(q.t); } catch (e) { why = e.message; } }
+  if (what === 'search') { const near = search(index.list, q.q || ''); if (near.length > 2 || !prices.filings() || plain(q.q || '').length < 2) return { list: near }; const more = await prices.find(q.q).catch(() => []), has = new Set(near.map(c => c.t)); return { list: [...near, ...more.filter(c => !has.has(c.t))].slice(0, 7) }; }
+  if (what === 'company' && prices.filings()) { const kept = index.list.some(c => c.t === q.t && !c.mine) ? await company(q.t).catch(() => null) : null; if (!kept || ageOf(kept.ref) > 100) { try { const got = await keyed(q.t); if (!kept || got.ref > kept.ref) return got; } catch (e) { if (!kept) throw e; } } if (kept) return kept; }
+  let why = native.here ? 'This company isn’t in the built-in set.' : 'This company isn’t in the built-in set. Your own free key can fetch it.'; if (what === 'company' && can.sec) { try { return await live(q.t); } catch (e) { why = e.message; } }
   const c = await company(q.t).catch(() => { throw new Error(why); });
   if (what === 'company' && can.sec) return { ...c, src: Object.fromEntries(Object.entries(c.src).map(([k, x]) => [k, { ...x, flag: x.flag || 'check', note: `Saved copy, because the live lookup failed: ${why.replace(/\.$/, '')}. ${x.note || ''}`.trim() }])) };
   return what === 'company' ? c : c[what];
